@@ -1,0 +1,180 @@
+// Package auth owns Limitless Hoops' self-hosted authentication: it issues
+// and verifies access tokens and manages refresh tokens. It has NO external
+// dependencies (no Supabase, no network) — tokens are signed and verified
+// locally with a symmetric HS256 secret.
+//
+// HS256 is deliberate: a single Go service both signs and verifies, so there
+// is no need to distribute a public key to other verifiers (the reason one
+// would reach for RS256/ES256). The secret comes from JWT_SECRET, or is
+// generated once and persisted to a gitignored file for local development.
+package auth
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jwt"
+)
+
+const (
+	accessTokenTTL  = 15 * time.Minute
+	refreshTokenTTL = 30 * 24 * time.Hour
+	issuer          = "limitless-hoops-api"
+	secretFileName  = ".jwt_secret"
+)
+
+var (
+	hmacKey   jwk.Key
+	parseSet  jwk.Set
+	secretRaw []byte
+)
+
+// Init loads (or creates) the HS256 secret and prepares signing/verification
+// keys. Call once at startup before any handler runs.
+func Init() error {
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		generated, err := loadOrCreateSecret()
+		if err != nil {
+			return fmt.Errorf("auth: load secret: %w", err)
+		}
+		secret = generated
+	}
+	if len(secret) < 32 {
+		return errors.New("auth: JWT_SECRET must be at least 32 bytes")
+	}
+	secretRaw = []byte(secret)
+
+	key, err := jwk.Import(secretRaw)
+	if err != nil {
+		return fmt.Errorf("auth: import key: %w", err)
+	}
+	hmacKey = key
+
+	set := jwk.NewSet()
+	if err := set.AddKey(key); err != nil {
+		return fmt.Errorf("auth: build key set: %w", err)
+	}
+	parseSet = set
+	return nil
+}
+
+// loadOrCreateSecret reads the persisted dev secret, generating and writing a
+// fresh 32-byte one on first run so restarts keep sessions valid.
+func loadOrCreateSecret() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Dir(exe)
+	path := filepath.Join(dir, secretFileName)
+	if data, err := os.ReadFile(path); err == nil {
+		if s := string(data); len(s) >= 32 {
+			return s, nil
+		}
+	}
+
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	s := base64.RawURLEncoding.EncodeToString(buf)
+	if err := os.WriteFile(path, []byte(s), 0600); err != nil {
+		return "", fmt.Errorf("auth: persist generated secret: %w", err)
+	}
+	return s, nil
+}
+
+// Claims is the verified payload of an access token.
+type Claims struct {
+	UserID     string
+	Email      string
+	AuthMethod string
+}
+
+// IssueAccessToken signs a short-lived access token for the given user.
+func IssueAccessToken(userID, email, authMethod string) (string, error) {
+	tok := jwt.New()
+	now := time.Now()
+	if err := tok.Set(jwt.SubjectKey, userID); err != nil {
+		return "", err
+	}
+	if err := tok.Set(jwt.IssuedAtKey, now); err != nil {
+		return "", err
+	}
+	if err := tok.Set(jwt.ExpirationKey, now.Add(accessTokenTTL)); err != nil {
+		return "", err
+	}
+	if err := tok.Set(jwt.IssuerKey, issuer); err != nil {
+		return "", err
+	}
+	if err := tok.Set("email", email); err != nil {
+		return "", err
+	}
+	if err := tok.Set("auth_method", authMethod); err != nil {
+		return "", err
+	}
+	if err := tok.Set("typ", "access"); err != nil {
+		return "", err
+	}
+	signed, err := jwt.Sign(tok, jwt.WithKey(jwa.HS256(), hmacKey))
+	if err != nil {
+		return "", fmt.Errorf("auth: sign access token: %w", err)
+	}
+	return string(signed), nil
+}
+
+// ParseAccessToken verifies an access token's signature, expiry, and type,
+// returning its claims. It rejects refresh tokens and anything tampered with.
+func ParseAccessToken(tokenString string) (*Claims, error) {
+	token, err := jwt.Parse([]byte(tokenString), jwt.WithKeySet(parseSet))
+	if err != nil {
+		return nil, fmt.Errorf("auth: parse token: %w", err)
+	}
+	var typ string
+	if err := token.Get("typ", &typ); err != nil || typ != "access" {
+		return nil, errors.New("auth: not an access token")
+	}
+	sub, _ := token.Subject()
+	if sub == "" {
+		return nil, errors.New("auth: token missing subject")
+	}
+	var email, authMethod string
+	_ = token.Get("email", &email)
+	_ = token.Get("auth_method", &authMethod)
+	return &Claims{UserID: sub, Email: email, AuthMethod: authMethod}, nil
+}
+
+// GenerateRefreshToken returns a fresh opaque refresh token and its stored
+// hash. Only the hash is persisted.
+func GenerateRefreshToken() (rawToken string, tokenHash string) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		// crypto/rand failing is catastrophic; fall back deterministically
+		// would be unsafe, so panic loudly rather than emit a weak token.
+		panic(fmt.Sprintf("auth: refresh token entropy failure: %v", err))
+	}
+	rawToken = base64.RawURLEncoding.EncodeToString(buf)
+	return rawToken, HashToken(rawToken)
+}
+
+// HashToken is the SHA-256 (hex) used to store refresh tokens at rest.
+func HashToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+// RefreshTokenTTL exposes the refresh lifetime for callers that persist it.
+func RefreshTokenTTL() time.Duration { return refreshTokenTTL }
+
+// AccessTokenTTL exposes the access lifetime (informational).
+func AccessTokenTTL() time.Duration { return accessTokenTTL }

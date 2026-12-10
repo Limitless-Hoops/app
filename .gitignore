@@ -32,5 +32,8 @@ Thumbs.db
 apps/api/.env
 apps/app/.env
 
+# Generated JWT signing secret (self-hosted auth, dev fallback)
+.jwt_secret
+
 # AI Workspace Documentation
 AGENTS.md

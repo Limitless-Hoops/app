@@ -1,30 +1,16 @@
 package middleware
 
 import (
-	"context"
-	"fmt"
-	"os"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jwt"
+	"github.com/limitless-hoops/api/auth"
 )
 
+// Protected verifies a locally-signed access token (HS256) and attaches the
+// caller's identity to the request context. There is no external key fetch:
+// tokens are verified with the same secret used to sign them.
 func Protected() fiber.Handler {
-	supabaseURL := os.Getenv("SUPABASE_URL")
-	if supabaseURL == "" {
-		supabaseURL = "https://rhhqnmwnckgzhdyqsspb.supabase.co"
-	}
-
-	jwksURL := supabaseURL + "/auth/v1/.well-known/jwks.json"
-
-	// Fetch Supabase's public key set once at startup
-	keySet, err := jwk.Fetch(context.Background(), jwksURL)
-	if err != nil {
-		panic(fmt.Sprintf("Failed to fetch Supabase JWKS: %v", err))
-	}
-
 	return func(c *fiber.Ctx) error {
 		authHeader := c.Get("Authorization")
 		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
@@ -35,8 +21,7 @@ func Protected() fiber.Handler {
 
 		tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
-		// Parse and verify the JWT using Supabase's public keys (supports ES256 + HS256)
-		token, err := jwt.Parse([]byte(tokenString), jwt.WithKeySet(keySet))
+		claims, err := auth.ParseAccessToken(tokenString)
 		if err != nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"error":   "Invalid token",
@@ -44,34 +29,10 @@ func Protected() fiber.Handler {
 			})
 		}
 
-		// Attach the Supabase User ID (sub) to the request context
-		if sub, ok := token.Subject(); ok && sub != "" {
-			c.Locals("user_id", sub)
-		}
-
-		// Also extract email and phone if present
-		var email string
-		if err := token.Get("email", &email); err == nil && email != "" {
-			c.Locals("email", email)
-		}
-
-		var phone string
-		if err := token.Get("phone", &phone); err == nil && phone != "" {
-			c.Locals("phone", phone)
-		}
-
-		// Extract auth provider from app_metadata
-		var appMetadata map[string]interface{}
-		if err := token.Get("app_metadata", &appMetadata); err == nil {
-			if provider, ok := appMetadata["provider"].(string); ok && provider != "" {
-				c.Locals("auth_method", provider) // e.g. 'email', 'phone', 'google', 'facebook'
-				if provider == "email" || provider == "phone" {
-					c.Locals("provider", "manual")
-				} else {
-					c.Locals("provider", provider)
-				}
-			}
-		}
+		c.Locals("user_id", claims.UserID)
+		c.Locals("email", claims.Email)
+		c.Locals("auth_method", claims.AuthMethod)
+		c.Locals("provider", "manual")
 
 		return c.Next()
 	}

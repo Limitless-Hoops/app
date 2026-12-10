@@ -52,6 +52,8 @@ func ConnectDB() {
 		&models.SeatInventory{},
 		&models.PaymentLedger{},
 		&models.StripeEvent{},
+		&models.AuthOTP{},
+		&models.RefreshToken{},
 	)
 	if err != nil {
 		log.Fatal("Failed to migrate database. \n", err)

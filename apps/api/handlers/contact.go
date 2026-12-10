@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// resolveUserID looks up the authenticated user's ID directly from the Supabase session JWT.
+// resolveUserID looks up the authenticated user's ID from the verified access token.
 func resolveUserID(c *fiber.Ctx) (string, error) {
 	sub, ok := c.Locals("user_id").(string)
 	if !ok || sub == "" {

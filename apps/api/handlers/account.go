@@ -1,9 +1,6 @@
 package handlers
 
 import (
-	"fmt"
-	"net/http"
-	"os"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -43,14 +40,12 @@ func CreateHousehold(c *fiber.Ctx) error {
 	}
 
 	email, ok := c.Locals("email").(string)
-	jwtEmail := email
 	if !ok || email == "" {
 		email = req.Parent.Email
 	}
 	req.Parent.Email = email // Enforce authenticated email
 
 	phone, ok := c.Locals("phone").(string)
-	jwtPhone := phone
 	if !ok || phone == "" {
 		phone = req.Parent.Phone
 	}
@@ -85,9 +80,29 @@ func CreateHousehold(c *fiber.Ctx) error {
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		var user models.User
 
-		// 1. Look up user STRICTLY by their Supabase sub ID
+		// 1. Look up user strictly by their account ID (JWT sub)
 		if err := tx.First(&user, "id = ?", sub).Error; err == nil {
-			// H8: User record exists — check if they also have a household.
+			// Backfill profile fields collected at onboarding. Accounts are now
+			// created at OTP login (which only knows the email), so name/DOB may
+			// be empty here on the first household creation.
+			updates := map[string]interface{}{}
+			if user.FirstName == "" && req.Parent.FirstName != "" {
+				updates["first_name"] = req.Parent.FirstName
+			}
+			if user.LastName == "" && req.Parent.LastName != "" {
+				updates["last_name"] = req.Parent.LastName
+			}
+			if user.DOB == "" && req.Parent.DOB != "" {
+				updates["dob"] = req.Parent.DOB
+			}
+			if len(updates) > 0 {
+				updates["updated_at"] = time.Now()
+				if err := tx.Model(&user).Updates(updates).Error; err != nil {
+					return err
+				}
+			}
+
+			// H8: check if they also have a household.
 			// If yes, just return (idempotent). If no, continue to create the household below.
 			var existingHousehold models.Household
 			if tx.Where("owner_id = ?", user.ID).First(&existingHousehold).Error == nil {
@@ -101,25 +116,7 @@ func CreateHousehold(c *fiber.Ctx) error {
 			if email != "" {
 				var existingEmail models.UserEmail
 				if tx.Where("email = ?", email).First(&existingEmail).Error == nil {
-					// Impersonation attempt — this email is already claimed.
-					// Only delete the orphaned Supabase account if the email came from their JWT
-					// (i.e. they verified ownership). Don't delete on a manual form typo.
-					if email == jwtEmail {
-						go func(orphanSub string) {
-							supabaseURL := os.Getenv("SUPABASE_URL")
-							if supabaseURL == "" {
-								supabaseURL = "https://rhhqnmwnckgzhdyqsspb.supabase.co"
-							}
-							serviceRoleKey := os.Getenv("SUPABASE_SERVICE_ROLE_KEY")
-							if serviceRoleKey != "" {
-								req, _ := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/auth/v1/admin/users/%s", supabaseURL, orphanSub), nil)
-								req.Header.Set("Authorization", "Bearer "+serviceRoleKey)
-								req.Header.Set("apikey", serviceRoleKey)
-								client := &http.Client{Timeout: 5 * time.Second}
-								client.Do(req)
-							}
-						}(sub)
-					}
+					// This email is already claimed by another account.
 					return fiber.NewError(fiber.StatusConflict, "This email is already linked to another Limitless Hoops account.")
 				}
 			}
@@ -128,23 +125,6 @@ func CreateHousehold(c *fiber.Ctx) error {
 			if phone != "" {
 				var existingPhone models.UserPhone
 				if tx.Where("phone = ?", phone).First(&existingPhone).Error == nil {
-					// Only delete the orphaned Supabase account if phone came from the JWT
-					if phone == jwtPhone {
-						go func(orphanSub string) {
-							supabaseURL := os.Getenv("SUPABASE_URL")
-							if supabaseURL == "" {
-								supabaseURL = "https://rhhqnmwnckgzhdyqsspb.supabase.co"
-							}
-							serviceRoleKey := os.Getenv("SUPABASE_SERVICE_ROLE_KEY")
-							if serviceRoleKey != "" {
-								req, _ := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/auth/v1/admin/users/%s", supabaseURL, orphanSub), nil)
-								req.Header.Set("Authorization", "Bearer "+serviceRoleKey)
-								req.Header.Set("apikey", serviceRoleKey)
-								client := &http.Client{Timeout: 5 * time.Second}
-								client.Do(req)
-							}
-						}(sub)
-					}
 					return fiber.NewError(fiber.StatusConflict, "This phone number is already linked to another Limitless Hoops account.")
 				}
 			}
