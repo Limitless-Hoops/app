@@ -17,7 +17,7 @@ export function AddPlayerModal({ isOpen, onClose, householdId }: AddPlayerModalP
   const [relationship, setRelationship] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [_isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSave = async () => {
     if (!householdId) {
@@ -73,8 +73,8 @@ export function AddPlayerModal({ isOpen, onClose, householdId }: AddPlayerModalP
         <FormField label="Email Address (Optional)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} hint="If provided, player will receive their own notifications." />
         <FormField label="Phone Number (Optional)" type="tel" prefixText="+1" value={phone} onChange={(e) => setPhone(formatPhone(e.target.value))} />
         <div className="mt-8 flex justify-end gap-3">
-          <Button variant="ghost" onClick={onClose} className="text-white hover:bg-white/10">Cancel</Button>
-          <Button onClick={handleSave}>Add Player</Button>
+          <Button variant="ghost" onClick={onClose} disabled={isSubmitting} className="text-white hover:bg-white/10">Cancel</Button>
+          <Button onClick={handleSave} disabled={isSubmitting}>{isSubmitting ? "Adding..." : "Add Player"}</Button>
         </div>
       </div>
     </Dialog>

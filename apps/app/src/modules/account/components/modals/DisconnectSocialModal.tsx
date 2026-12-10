@@ -30,8 +30,8 @@ export function DisconnectSocialModal({ isOpen, onClose, provider, onSuccess }: 
       
       onSuccess?.();
       onClose();
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to disconnect provider");
     } finally {
       setIsSubmitting(false);
     }

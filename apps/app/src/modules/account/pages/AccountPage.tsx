@@ -1,14 +1,16 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import DashboardLayout from "@/modules/dashboard/components/DashboardLayout";
 import { Card, CardContent, Input, Button, FormField, CustomTooltip, ListCard } from "@lh/ui";
 import { formatPhone, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/utils";
 import { useSearchParams } from "react-router-dom";
 import { API_BASE } from "@/lib/api";
-import { useAuth } from "@/modules/auth/contexts/AuthContext";
+import type { Household } from "@/lib/api";
+import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 import { DisconnectSocialModal } from "@/modules/account/components/modals/DisconnectSocialModal";
 import { VerifyContactModal } from "@/modules/account/components/modals/VerifyContactModal";
 import { AddGuardianModal, RemoveGuardianModal } from "@/modules/account/components/modals/GuardianModals";
+import type { GuardianContact } from "@/modules/account/components/modals/GuardianModals";
 import { AddPlayerModal, RemovePlayerModal } from "@/modules/account/components/modals/PlayerModals";
 import { DeleteAccountModal } from "@/modules/account/components/modals/DeleteAccountModal";
 import { StripeMockModal } from "@/modules/account/components/modals/StripeMockModal";
@@ -46,6 +48,14 @@ interface UserPhone {
   label?: string;
 }
 
+// Linked social identity (placeholder until OAuth lands on the
+// self-hosted stack; the Security tab renders an empty list today).
+interface SocialIdentity {
+  identity_id: string;
+  provider: string;
+  identity_data?: { email?: string; full_name?: string; name?: string };
+}
+
 interface NotificationPreference {
   id: string;
   target_type: "email" | "phone";
@@ -59,7 +69,7 @@ interface NotificationPreference {
 
 // ─── Tabs ─────────────────────────────────────────────────────────────────────
 
-function PersonalInfoTab({ household }: { household: any }) {
+function PersonalInfoTab({ household }: { household: Household | null }) {
   const { session, refreshHousehold } = useAuth();
   const primaryUser = household?.owner;
 
@@ -70,13 +80,9 @@ function PersonalInfoTab({ household }: { household: any }) {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   
-  useEffect(() => {
-    if (primaryUser) {
-      setFirstName(primaryUser.first_name || "");
-      setLastName(primaryUser.last_name || "");
-      setDob(primaryUser.dob || "");
-    }
-  }, [primaryUser]);
+  // Form state initializes from the household owner (the route guard
+  // guarantees a household before this page mounts) and keeps the values
+  // the user just saved — no sync effect needed.
 
   const firstNameError = firstName && !isValidName(firstName) ? "Name can only contain letters, spaces, hyphens, and apostrophes." : undefined;
   const lastNameError = lastName && !isValidName(lastName) ? "Name can only contain letters, spaces, hyphens, and apostrophes." : undefined;
@@ -114,8 +120,8 @@ function PersonalInfoTab({ household }: { household: any }) {
       
       // Hide success message after 3 seconds
       setTimeout(() => setSaveSuccess(false), 3000);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save changes");
     } finally {
       setIsSaving(false);
     }
@@ -183,7 +189,7 @@ function PersonalInfoTab({ household }: { household: any }) {
 
 // ─── SecurityTab ──────────────────────────────────────────────────────────────
 
-function SecurityTab({ household: _household }: { household: any }) {
+function SecurityTab() {
   const { session } = useAuth();
   // Contact list state
 
@@ -220,7 +226,7 @@ function SecurityTab({ household: _household }: { household: any }) {
 
 
   // Linked social identities — OAuth isn't available on the self-hosted stack yet
-  const identities: any[] = [];
+  const identities: SocialIdentity[] = [];
 
   // ── Fetch contacts ──
   const fetchContacts = async () => {
@@ -891,7 +897,7 @@ const NOTIFICATION_CATEGORIES: { key: NotificationPreference["category"]; label:
   { key: "security", label: "Security" },
 ];
 
-function NotificationsTab({ household }: { household: any }) {
+function NotificationsTab() {
   const { session } = useAuth();
   
   const [preferences, setPreferences] = useState<NotificationPreference[]>([]);
@@ -948,8 +954,9 @@ function NotificationsTab({ household }: { household: any }) {
   // Deduplicate contact IDs preserving order
   const contactIds = Array.from(new Set(preferences.map((p) => p.target_id)));
 
-  // Other guardians in the household (everyone except index 0, the current user)
-  const otherGuardians = household?.users?.slice(1) ?? [];
+  // Multi-guardian households aren't in the current schema (a household
+  // has one owner plus players), so this list is always empty for now.
+  const otherGuardians: { id: string; first_name?: string; last_name?: string }[] = [];
 
   return (
     <div className="space-y-8">
@@ -1054,7 +1061,7 @@ function NotificationsTab({ household }: { household: any }) {
             </p>
           ) : (
             <div className="flex flex-col gap-3">
-              {otherGuardians.map((user: any) => (
+              {otherGuardians.map((user) => (
                 <ListCard key={user.id}>
                   <div>
                     <p className="font-semibold text-white">
@@ -1076,11 +1083,11 @@ function NotificationsTab({ household }: { household: any }) {
 
 // ─── HouseholdTab ─────────────────────────────────────────────────────────────
 
-function HouseholdTab({ household, fetchHousehold, loading }: { household: any, fetchHousehold: () => void, loading: boolean }) {
+function HouseholdTab({ household, fetchHousehold, loading }: { household: Household | null, fetchHousehold: () => void, loading: boolean }) {
   
   const [isAddGuardianOpen, setIsAddGuardianOpen] = useState(false);
   const [isAddPlayerOpen, setIsAddPlayerOpen] = useState(false);
-  const [guardianToRemove, setGuardianToRemove] = useState<any>(null);
+  const [guardianToRemove, setGuardianToRemove] = useState<GuardianContact | null>(null);
   const [playerToRemove, setPlayerToRemove] = useState<string | null>(null);
 
   const handleAddPlayerClose = () => {
@@ -1116,7 +1123,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
                   </span>
                 </div>
                 <p className="text-xs text-white/50 mt-0.5">
-                  {household.owner.emails?.find((e: any) => e.is_primary)?.email || household.owner.email} &bull; {formatPhone(household.owner.phones?.find((p: any) => p.is_primary)?.phone || household.owner.phone)}
+                  {household.owner.emails?.find((e) => e.is_primary)?.email || household.owner.emails?.[0]?.email} &bull; {formatPhone(household.owner.phones?.find((p) => p.is_primary)?.phone || household.owner.phones?.[0]?.phone || "")}
                 </p>
               </div>
               <CustomTooltip content="You are the primary account owner." align="right">
@@ -1128,7 +1135,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
           )}
 
           {/* Secondary Contacts */}
-          {household?.players?.flatMap((p: any) => p.contacts?.map((c: any) => ({ ...c, playerName: p.first_name })) || []).map((contact: any) => (
+          {household?.players?.flatMap((p) => p.contacts?.map((c) => ({ ...c, playerName: p.first_name })) || []).map((contact) => (
             <ListCard key={contact.id}>
               <div>
                 <div className="flex items-center gap-2">
@@ -1138,7 +1145,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
                   </span>
                 </div>
                 <p className="text-xs text-white/50 mt-0.5">
-                  {contact.email} &bull; {formatPhone(contact.phone)}
+                  {contact.email} &bull; {formatPhone(contact.phone || "")}
                 </p>
                 <p className="text-xs text-emerald-400 mt-1">Receives updates for {contact.playerName}</p>
               </div>
@@ -1159,7 +1166,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
             <Button onClick={() => setIsAddPlayerOpen(true)}>+ Add Player</Button>
           </div>
 
-          {household?.players?.map((dep: any) => (
+          {household?.players?.map((dep) => (
             <ListCard key={dep.id}>
               <div>
                 <p className="font-semibold text-white">{dep.first_name} {dep.last_name}</p>
@@ -1185,7 +1192,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
 
 // ─── BillingTab ───────────────────────────────────────────────────────────────
 
-function BillingTab({ household }: { household: any }) {
+function BillingTab({ household }: { household: Household | null }) {
   const [stripeAction, setStripeAction] = useState<"upgrade" | "cancel" | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -1295,7 +1302,10 @@ function AdvancedTab() {
 export default function AccountPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get("tab") || "personal";
-  const setActiveTab = (tab: string) => setSearchParams({ tab }, { replace: true });
+  const setActiveTab = useCallback(
+    (tab: string) => setSearchParams({ tab }, { replace: true }),
+    [setSearchParams],
+  );
   const { household, loading, refreshHousehold: fetchHousehold } = useAuth();
   const [globalLinkError, setGlobalLinkError] = useState("");
 
@@ -1306,13 +1316,17 @@ export default function AccountPage() {
       const error = hashParams.get("error");
       const errorDesc = hashParams.get("error_description");
       if (error || errorDesc) {
+        // One-time mount cleanup of an OAuth error hash; this initialization
+        // case is what the set-state-in-effect rule warns about, but there is
+        // no render cascade here — the hash is cleared immediately below.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setGlobalLinkError(errorDesc ? decodeURIComponent(errorDesc).replace(/\+/g, " ") : "Failed to link identity.");
         // Force the user to the security tab so they see where the error came from
         setActiveTab("security");
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
       }
     }
-  }, []);
+  }, [setActiveTab]);
 
   return (
     <DashboardLayout>
@@ -1366,9 +1380,9 @@ export default function AccountPage() {
 
           <div key={activeTab} className="animate-in fade-in slide-in-from-bottom-4 duration-300">
             {activeTab === "personal"       && <PersonalInfoTab household={household} />}
-            {activeTab === "security"       && <SecurityTab household={household} />}
+            {activeTab === "security"       && <SecurityTab />}
             {activeTab === "household"      && <HouseholdTab household={household} fetchHousehold={fetchHousehold} loading={loading} />}
-            {activeTab === "notifications"  && <NotificationsTab household={household} />}
+            {activeTab === "notifications"  && <NotificationsTab />}
             {activeTab === "billing"        && <BillingTab household={household} />}
             {activeTab === "advanced"       && <AdvancedTab />}
           </div>

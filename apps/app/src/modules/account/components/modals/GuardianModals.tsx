@@ -3,10 +3,16 @@ import { Dialog, Button, FormField } from "@lh/ui";
 import { formatPhone, normalizePhoneForAPI } from "@lh/utils";
 import { apiFetch } from "@/lib/api";
 
+interface GuardianPlayerOption {
+  id: string;
+  first_name: string;
+  last_name: string;
+}
+
 interface AddGuardianModalProps {
   isOpen: boolean;
   onClose: () => void;
-  players?: any[];
+  players?: GuardianPlayerOption[];
 }
 
 export function AddGuardianModal({ isOpen, onClose, players = [] }: AddGuardianModalProps) {
@@ -89,10 +95,18 @@ export function AddGuardianModal({ isOpen, onClose, players = [] }: AddGuardianM
   );
 }
 
+export interface GuardianContact {
+  id: string;
+  player_id: string;
+  first_name: string;
+  last_name: string;
+  playerName?: string;
+}
+
 interface RemoveGuardianModalProps {
   isOpen: boolean;
   onClose: () => void;
-  contact: any;
+  contact: GuardianContact | null;
 }
 
 export function RemoveGuardianModal({ isOpen, onClose, contact }: RemoveGuardianModalProps) {

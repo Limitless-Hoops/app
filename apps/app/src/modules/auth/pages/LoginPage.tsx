@@ -148,7 +148,7 @@ export default function LoginPage() {
                       return;
                     }
                     
-                    let stripped = val.replace(/[\(\)\-\s]/g, "");
+                    let stripped = val.replace(/[()\s-]/g, "");
                     if (stripped.startsWith("+1")) {
                       stripped = stripped.replace("+1", "1");
                     }

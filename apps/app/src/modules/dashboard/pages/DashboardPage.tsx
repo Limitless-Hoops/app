@@ -1,13 +1,13 @@
 import DashboardLayout from "@/modules/dashboard/components/DashboardLayout";
 import { Button } from "@lh/ui";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/modules/auth/contexts/AuthContext";
+import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 export default function DashboardPage() {
   const navigate = useNavigate();
   const { household } = useAuth();
 
-  const userName = household?.users?.[0]?.first_name || "User";
+  const userName = household?.owner?.first_name || "User";
 
   return (
     <DashboardLayout>

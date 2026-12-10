@@ -37,8 +37,8 @@ export function VerifyContactModal({ isOpen, onClose, contactId, contactValue, c
       
       onSuccess();
       onClose();
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Verification failed");
     } finally {
       setIsVerifying(false);
     }
@@ -59,8 +59,8 @@ export function VerifyContactModal({ isOpen, onClose, contactId, contactValue, c
       }
       
       setResendSuccess(true);
-    } catch (err: any) {
-      setErrorMsg(err.message);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to resend code");
     } finally {
       setIsResending(false);
     }

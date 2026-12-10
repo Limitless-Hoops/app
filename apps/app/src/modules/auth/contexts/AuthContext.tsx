@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback } from "react";
 import type { ReactNode } from "react";
 import {
   apiFetch,
@@ -6,36 +6,20 @@ import {
   getAccessToken,
   logoutUser,
 } from "@/lib/api";
-import type { AuthSession, AuthUser } from "@/lib/api";
-
-interface AuthContextType {
-  session: AuthSession | null;
-  household: any | null;
-  loading: boolean;
-  fetchError: string | null;
-  refreshHousehold: () => Promise<void>;
-  signOut: () => Promise<void>;
-  // Re-fetches /api/auth/me with the currently stored tokens and updates
-  // the session. Called by the verify page right after OTP verification.
-  // Resolves with the fresh session (or null when logged out).
-  loadSession: () => Promise<AuthSession | null>;
-}
-
-const AuthContext = createContext<AuthContextType>({
-  session: null,
-  household: null,
-  loading: true,
-  fetchError: null,
-  refreshHousehold: async () => {},
-  signOut: async () => {},
-  loadSession: async () => null,
-});
+import type {
+  AuthSession,
+  AuthUser,
+  AuthUserContact,
+  Household,
+  RawUser,
+} from "@/lib/api";
+import { AuthContext } from "./auth-context";
 
 // Normalizes the raw user object from GET /api/auth/me into the frontend's
 // AuthUser shape (derives a top-level `email` from the primary email row).
-function normalizeUser(raw: any): AuthUser {
-  const emails: any[] = raw?.emails ?? [];
-  const phones: any[] = raw?.phones ?? [];
+function normalizeUser(raw: RawUser): AuthUser {
+  const emails: AuthUserContact[] = raw?.emails ?? [];
+  const phones: AuthUserContact[] = raw?.phones ?? [];
   const primaryEmail =
     emails.find((e) => e.is_primary)?.email ?? emails[0]?.email ?? "";
   return {
@@ -51,7 +35,7 @@ function normalizeUser(raw: any): AuthUser {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null);
-  const [household, setHousehold] = useState<any | null>(null);
+  const [household, setHousehold] = useState<Household | null>(null);
   const [loading, setLoading] = useState(true);
   // H10/M14: surface fetch errors instead of silent null
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -149,5 +133,3 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     </AuthContext.Provider>
   );
 }
-
-export const useAuth = () => useContext(AuthContext);

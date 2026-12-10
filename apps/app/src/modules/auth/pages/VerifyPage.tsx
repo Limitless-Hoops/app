@@ -4,7 +4,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
 import VerifyCodeForm from "@/modules/auth/components/VerifyCodeForm";
 import { requestOtp, saveTokens, verifyOtp } from "@/lib/api";
-import { useAuth } from "@/modules/auth/contexts/AuthContext";
+import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 export default function VerifyPage() {
   const [searchParams] = useSearchParams();

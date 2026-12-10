@@ -1,37 +1,28 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Button, Input, Card, CardContent } from "@lh/ui";
 import { useNavigate } from "react-router-dom";
 import { formatPhone, normalizePhoneForAPI, getDateOfBirthMax } from "@lh/utils";
 import { apiFetch, getAccessToken } from "@/lib/api";
-import { useAuth } from "@/modules/auth/contexts/AuthContext";
+import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 export default function OnboardingPage() {
   const navigate = useNavigate();
   const { session, refreshHousehold, signOut } = useAuth();
-  const [formData, setFormData] = useState({
-    firstName: "",
-    lastName: "",
-    email: "", // Added for backend integration
-    phoneNumber: "",
-    dob: "",
+  // The route guard guarantees a session before this page mounts, so the
+  // email/phone pre-fill happens once here in the lazy initializer.
+  const [formData, setFormData] = useState(() => {
+    const primaryPhone =
+      session?.user?.phones?.find((p) => p.is_primary)?.phone ??
+      session?.user?.phones?.[0]?.phone ??
+      "";
+    return {
+      firstName: "",
+      lastName: "",
+      email: session?.user?.email || "",
+      phoneNumber: primaryPhone ? formatPhone(primaryPhone) : "",
+      dob: "",
+    };
   });
-
-  // Pre-fill email (and phone, if one is already on file) from the session
-  useEffect(() => {
-    if (session?.user) {
-      const userEmail = session.user.email || "";
-      const primaryPhone =
-        session.user.phones?.find((p) => p.is_primary)?.phone ??
-        session.user.phones?.[0]?.phone ??
-        "";
-
-      setFormData(prev => ({
-        ...prev,
-        email: prev.email || userEmail,
-        phoneNumber: prev.phoneNumber || (primaryPhone ? formatPhone(primaryPhone) : ""),
-      }));
-    }
-  }, [session]);
 
   // Track validation errors natively in React to replace browser tooltips
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -107,7 +98,7 @@ export default function OnboardingPage() {
         try {
           const resJson = await response.json();
           if (resJson.error) errMsg = resJson.error;
-        } catch (e) {
+        } catch {
           // Ignore JSON parsing errors
         }
         throw new Error(errMsg);
@@ -115,9 +106,9 @@ export default function OnboardingPage() {
 
       await refreshHousehold();
       navigate("/dashboard");
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      setApiError(err.message || "Something went wrong. Please ensure the API is running.");
+      setApiError((err instanceof Error && err.message) || "Something went wrong. Please ensure the API is running.");
     } finally {
       setIsSubmitting(false);
     }

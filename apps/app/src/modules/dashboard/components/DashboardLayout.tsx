@@ -3,13 +3,17 @@ import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
 import { Link } from "react-router-dom";
 
 import { Footer } from "@lh/ui";
-import { useAuth } from "@/modules/auth/contexts/AuthContext";
+import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { household, signOut } = useAuth();
   
-  const user = household?.users?.[0];
-  const initials = user ? `${user.first_name?.[0] || ""}${user.last_name?.[0] || ""}`.toUpperCase() : "U";
+  // The household owner is the signed-in user; there is no `users` array on
+  // a household (the old code silently fell back to "U" forever).
+  const owner = household?.owner;
+  const initials = owner
+    ? `${owner.first_name?.[0] || ""}${owner.last_name?.[0] || ""}`.toUpperCase() || "U"
+    : "U";
 
   const handleSignOut = async () => {
     await signOut();

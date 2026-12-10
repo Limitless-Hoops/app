@@ -50,6 +50,48 @@ export interface VerifyResult {
   household: unknown | null;
 }
 
+// Raw user as returned by GET /api/auth/me, before normalization.
+export interface RawUser {
+  id?: string;
+  first_name?: string;
+  last_name?: string;
+  dob?: string;
+  emails?: AuthUserContact[];
+  phones?: AuthUserContact[];
+}
+
+// Household shapes (GET /api/households/me), mirroring the Go models.
+export interface HouseholdPlayerContact {
+  id: string;
+  player_id: string;
+  first_name: string;
+  last_name: string;
+  relationship?: string;
+  email?: string;
+  phone?: string;
+}
+
+export interface HouseholdPlayer {
+  id: string;
+  first_name: string;
+  last_name: string;
+  dob?: string;
+  email?: string;
+  phone?: string;
+  status?: string;
+  graduation_year?: string;
+  contacts?: HouseholdPlayerContact[];
+}
+
+export interface Household {
+  id: string;
+  owner_id?: string;
+  created_at?: string;
+  updated_at?: string;
+  owner?: RawUser;
+  players?: HouseholdPlayer[];
+}
+
 // ── Token storage ────────────────────────────────────────────────────────────
 
 export function getAccessToken(): string | null {
