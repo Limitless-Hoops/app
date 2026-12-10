@@ -1,15 +1,24 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, useCallback } from "react";
 import type { ReactNode } from "react";
-import { supabase } from "@/lib/supabase";
-import type { Session } from "@supabase/supabase-js";
+import {
+  apiFetch,
+  clearTokens,
+  getAccessToken,
+  logoutUser,
+} from "@/lib/api";
+import type { AuthSession, AuthUser } from "@/lib/api";
 
 interface AuthContextType {
-  session: Session | null;
+  session: AuthSession | null;
   household: any | null;
   loading: boolean;
   fetchError: string | null;
   refreshHousehold: () => Promise<void>;
   signOut: () => Promise<void>;
+  // Re-fetches /api/auth/me with the currently stored tokens and updates
+  // the session. Called by the verify page right after OTP verification.
+  // Resolves with the fresh session (or null when logged out).
+  loadSession: () => Promise<AuthSession | null>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -19,22 +28,37 @@ const AuthContext = createContext<AuthContextType>({
   fetchError: null,
   refreshHousehold: async () => {},
   signOut: async () => {},
+  loadSession: async () => null,
 });
 
+// Normalizes the raw user object from GET /api/auth/me into the frontend's
+// AuthUser shape (derives a top-level `email` from the primary email row).
+function normalizeUser(raw: any): AuthUser {
+  const emails: any[] = raw?.emails ?? [];
+  const phones: any[] = raw?.phones ?? [];
+  const primaryEmail =
+    emails.find((e) => e.is_primary)?.email ?? emails[0]?.email ?? "";
+  return {
+    id: raw?.id ?? "",
+    email: primaryEmail,
+    first_name: raw?.first_name,
+    last_name: raw?.last_name,
+    dob: raw?.dob,
+    emails,
+    phones,
+  };
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [household, setHousehold] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   // H10/M14: surface fetch errors instead of silent null
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  const fetchHousehold = async (token: string) => {
+  const fetchHousehold = async () => {
     try {
-      const res = await fetch("http://localhost:3000/api/households/me", {
-        headers: {
-          "Authorization": `Bearer ${token}`
-        }
-      });
+      const res = await apiFetch("/api/households/me");
       if (res.ok) {
         const data = await res.json();
         setHousehold(data ?? null);
@@ -55,12 +79,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const loadSession = useCallback(async (): Promise<AuthSession | null> => {
+    if (!getAccessToken()) {
+      setSession(null);
+      setHousehold(null);
+      return null;
+    }
+    try {
+      // apiFetch refreshes the access token once on a 401 before giving up.
+      const res = await apiFetch("/api/auth/me");
+      if (!res.ok) {
+        // Refresh was attempted and failed (or no refresh token): truly signed out.
+        clearTokens();
+        setSession(null);
+        setHousehold(null);
+        return null;
+      }
+      const data = await res.json();
+      const next: AuthSession = {
+        // getAccessToken() reflects any refresh that apiFetch may have performed
+        access_token: getAccessToken() ?? "",
+        user: normalizeUser(data.user),
+      };
+      setSession(next);
+      setFetchError(null);
+      return next;
+    } catch (err) {
+      console.error("loadSession network error:", err);
+      setFetchError("Network error. Please check your connection and refresh.");
+      return null;
+    }
+  }, []);
+
   // M13: toggle loading during refreshHousehold so guards wait correctly
   const refreshHousehold = async () => {
     setLoading(true);
-    const { data: { session: freshSession } } = await supabase.auth.getSession();
-    if (freshSession?.access_token) {
-      await fetchHousehold(freshSession.access_token);
+    if (getAccessToken()) {
+      await fetchHousehold();
     } else {
       setHousehold(null);
     }
@@ -70,44 +125,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const initializeAuth = async () => {
       setLoading(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      setSession(session);
-      
-      if (session?.access_token) {
-        await fetchHousehold(session.access_token);
+      const sess = await loadSession();
+      if (sess) {
+        await fetchHousehold();
       }
       setLoading(false);
     };
 
     initializeAuth();
-
-    const { data: authListener } = supabase.auth.onAuthStateChange(
-      async (_event, newSession) => {
-        // H10: set loading=true while we resolve the household to prevent
-        // guard flash where loading=false + household=null => redirect to onboarding
-        setLoading(true);
-        setSession(newSession);
-        if (newSession?.access_token) {
-          await fetchHousehold(newSession.access_token);
-        } else {
-          setHousehold(null);
-          setFetchError(null);
-        }
-        setLoading(false);
-      }
-    );
-
-    return () => {
-      authListener.subscription.unsubscribe();
-    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    await logoutUser();
+    setSession(null);
+    setHousehold(null);
+    setFetchError(null);
   };
 
   return (
-    <AuthContext.Provider value={{ session, household, loading, fetchError, refreshHousehold, signOut }}>
+    <AuthContext.Provider value={{ session, household, loading, fetchError, refreshHousehold, signOut, loadSession }}>
       {children}
     </AuthContext.Provider>
   );

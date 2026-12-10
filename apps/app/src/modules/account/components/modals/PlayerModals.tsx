@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Dialog, Button, FormField } from "@lh/ui";
 import { getDateOfBirthMax, formatPhone, normalizePhoneForAPI } from "@lh/utils";
-import { supabase } from "@/lib/supabase";
+import { apiFetch } from "@/lib/api";
 
 interface AddPlayerModalProps {
   isOpen: boolean;
@@ -28,12 +28,10 @@ export function AddPlayerModal({ isOpen, onClose, householdId }: AddPlayerModalP
     
     setIsSubmitting(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`http://localhost:3000/api/households/${householdId}/players`, {
+      const res = await apiFetch(`/api/households/${householdId}/players`, {
         method: "POST",
         headers: { 
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${session?.access_token}`
+          "Content-Type": "application/json"
         },
         body: JSON.stringify({
           first_name: firstName,

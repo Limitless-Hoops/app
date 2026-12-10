@@ -3,7 +3,7 @@ import DashboardLayout from "@/modules/dashboard/components/DashboardLayout";
 import { Card, CardContent, Input, Button, FormField, CustomTooltip, ListCard } from "@lh/ui";
 import { formatPhone, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/utils";
 import { useSearchParams } from "react-router-dom";
-import { supabase } from "@/lib/supabase";
+import { API_BASE } from "@/lib/api";
 import { useAuth } from "@/modules/auth/contexts/AuthContext";
 
 import { DisconnectSocialModal } from "@/modules/account/components/modals/DisconnectSocialModal";
@@ -91,7 +91,7 @@ function PersonalInfoTab({ household }: { household: any }) {
     setSaveSuccess(false);
 
     try {
-      const res = await fetch("http://localhost:3000/api/users/me", {
+      const res = await fetch(`${API_BASE}/api/users/me`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -219,8 +219,8 @@ function SecurityTab({ household: _household }: { household: any }) {
     : {};
 
 
-  // Real identities from Supabase Auth
-  const [identities, setIdentities] = useState<any[]>([]);
+  // Linked social identities — OAuth isn't available on the self-hosted stack yet
+  const identities: any[] = [];
 
   // ── Fetch contacts ──
   const fetchContacts = async () => {
@@ -228,17 +228,13 @@ function SecurityTab({ household: _household }: { household: any }) {
     try {
       // 1. Fetch from our API
       const [emailRes, phoneRes] = await Promise.all([
-        fetch("http://localhost:3000/api/users/me/emails", { headers: authHeader }),
-        fetch("http://localhost:3000/api/users/me/phones", { headers: authHeader }),
+        fetch(`${API_BASE}/api/users/me/emails`, { headers: authHeader }),
+        fetch(`${API_BASE}/api/users/me/phones`, { headers: authHeader }),
       ]);
       if (emailRes.ok) setEmails(await emailRes.json());
       if (phoneRes.ok) setPhones(await phoneRes.json());
 
-      // 2. Fetch fresh user data from Supabase to get up-to-date identities
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user?.identities) {
-        setIdentities(user.identities);
-      }
+      // Social identities will come from the self-hosted auth provider once OAuth lands.
     } catch (err) {
       console.error("Failed to fetch contacts:", err);
     }
@@ -256,7 +252,7 @@ function SecurityTab({ household: _household }: { household: any }) {
 
   // ── Email actions ──
   const handleSetPrimaryEmail = async (id: string) => {
-    const res = await fetch(`http://localhost:3000/api/users/me/emails/${id}/set-primary`, {
+    const res = await fetch(`${API_BASE}/api/users/me/emails/${id}/set-primary`, {
       method: "PUT",
       headers: authHeader,
     });
@@ -268,7 +264,7 @@ function SecurityTab({ household: _household }: { household: any }) {
   const handleSaveEmailEdit = async (id: string) => {
     if (!editEmailValue.trim()) return;
     try {
-      const res = await fetch(`http://localhost:3000/api/users/me/emails/${id}`, {
+      const res = await fetch(`${API_BASE}/api/users/me/emails/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", ...authHeader },
         body: JSON.stringify({ value: editEmailValue })
@@ -283,7 +279,7 @@ function SecurityTab({ household: _household }: { household: any }) {
   const handleSavePhoneEdit = async (id: string) => {
     if (!editPhoneValue.trim()) return;
     try {
-      const res = await fetch(`http://localhost:3000/api/users/me/phones/${id}`, {
+      const res = await fetch(`${API_BASE}/api/users/me/phones/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", ...authHeader },
         body: JSON.stringify({ value: editPhoneValue })
@@ -295,7 +291,7 @@ function SecurityTab({ household: _household }: { household: any }) {
     } catch (err) { console.error(err); }
   };
   const handleRemoveEmail = async (id: string) => {
-    const res = await fetch(`http://localhost:3000/api/users/me/emails/${id}`, {
+    const res = await fetch(`${API_BASE}/api/users/me/emails/${id}`, {
       method: "DELETE",
       headers: authHeader,
     });
@@ -307,7 +303,7 @@ function SecurityTab({ household: _household }: { household: any }) {
     setAddEmailLoading(true);
     setAddEmailError("");
     try {
-      const res = await fetch("http://localhost:3000/api/users/me/emails", {
+      const res = await fetch(`${API_BASE}/api/users/me/emails`, {
         method: "POST",
         headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify({ email: newEmail }),
@@ -336,7 +332,7 @@ function SecurityTab({ household: _household }: { household: any }) {
 
   // ── Phone actions ──
   const handleSetPrimaryPhone = async (id: string) => {
-    const res = await fetch(`http://localhost:3000/api/users/me/phones/${id}/set-primary`, {
+    const res = await fetch(`${API_BASE}/api/users/me/phones/${id}/set-primary`, {
       method: "PUT",
       headers: authHeader,
     });
@@ -346,7 +342,7 @@ function SecurityTab({ household: _household }: { household: any }) {
   };
 
   const handleRemovePhone = async (id: string) => {
-    const res = await fetch(`http://localhost:3000/api/users/me/phones/${id}`, {
+    const res = await fetch(`${API_BASE}/api/users/me/phones/${id}`, {
       method: "DELETE",
       headers: authHeader,
     });
@@ -358,7 +354,7 @@ function SecurityTab({ household: _household }: { household: any }) {
     setAddPhoneLoading(true);
     setAddPhoneError("");
     try {
-      const res = await fetch("http://localhost:3000/api/users/me/phones", {
+      const res = await fetch(`${API_BASE}/api/users/me/phones`, {
         method: "POST",
         headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify({ phone: normalizePhoneForAPI(newPhone) }),
@@ -588,7 +584,9 @@ function SecurityTab({ household: _household }: { household: any }) {
           ) : (
             <div className="flex flex-col gap-2">
               {phones.map((phoneItem) => {
-                const isAuthIdentity = phoneItem.phone === session?.user?.phone;
+                // Sign-in is email-only on the self-hosted stack, so no phone
+                // number is an auth identity.
+                const isAuthIdentity = false;
                 const canRemove = !phoneItem.is_primary && phones.length > 1 && !isAuthIdentity;
                 const canSetPrimary = !phoneItem.is_primary && phoneItem.is_verified;
 
@@ -793,13 +791,10 @@ function SecurityTab({ household: _household }: { household: any }) {
                     </div>
                     <Button
                       variant="outline"
-                      className="border-white/20 hover:bg-white/10"
-                      onClick={() => supabase.auth.linkIdentity({ 
-                        provider: provider as any, 
-                        options: { redirectTo: window.location.origin + '/account' } 
-                      })}
+                      disabled
+                      className="border-white/20 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                      Connect
+                      Coming Soon
                     </Button>
                   </ListCard>
                 );
@@ -911,7 +906,7 @@ function NotificationsTab({ household }: { household: any }) {
       if (!session?.access_token) return;
       setNotifLoading(true);
       try {
-        const res = await fetch("http://localhost:3000/api/users/me/notifications", {
+        const res = await fetch(`${API_BASE}/api/users/me/notifications`, {
           headers: authHeader,
         });
         if (res.ok) setPreferences(await res.json());
@@ -936,7 +931,7 @@ function NotificationsTab({ household }: { household: any }) {
     );
 
     try {
-      await fetch(`http://localhost:3000/api/users/me/notifications/${pref.id}`, {
+      await fetch(`${API_BASE}/api/users/me/notifications/${pref.id}`, {
         method: "PUT",
         headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: newEnabled }),
@@ -1203,7 +1198,7 @@ function BillingTab({ household }: { household: any }) {
 
     setLoading(true);
     try {
-      const res = await fetch("http://localhost:3000/api/checkout", {
+      const res = await fetch(`${API_BASE}/api/checkout`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -1,9 +1,9 @@
-import { normalizePhoneForAPI, isValidEmailOrPhone, formatPhone } from "@lh/utils";
+import { isValidEmailOrPhone, formatPhone } from "@lh/utils";
 import { useState } from "react";
 import { Button, Input, Card, CardContent } from "@lh/ui";
 import { useNavigate, Link } from "react-router-dom";
 import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
-import { supabase } from "@/lib/supabase";
+import { requestOtp } from "@/lib/api";
 
 export default function LoginPage() {
   const [identifier, setIdentifier] = useState("");
@@ -16,30 +16,26 @@ export default function LoginPage() {
     e.preventDefault();
     const val = identifier.trim();
     if (!val) {
-      setError("Email address or phone number is required");
+      setError("Email address is required");
       return;
     }
-    // M1: validate format before hitting Supabase
+    // The self-hosted auth API issues email codes only for now.
+    if (!val.includes("@")) {
+      setError("Phone sign-in is coming soon — please use your email address");
+      return;
+    }
+    // M1: validate format before hitting the API
     if (!isValidEmailOrPhone(val)) {
-      setError("Please enter a valid email address or US/Canadian phone number");
+      setError("Please enter a valid email address");
       return;
     }
-    
-    setLoading(true);
-    let authError = null;
 
-    if (val.includes("@")) {
-      const { error } = await supabase.auth.signInWithOtp({ email: val });
-      authError = error;
-    } else {
-      const { error } = await supabase.auth.signInWithOtp({ phone: normalizePhoneForAPI(val) });
-      authError = error;
-    }
-    
+    setLoading(true);
+    const result = await requestOtp(val);
     setLoading(false);
 
-    if (authError) {
-      setError(authError.message);
+    if (!result.ok) {
+      setError(result.error || "Failed to send code");
       return;
     }
 
@@ -81,12 +77,12 @@ export default function LoginPage() {
                     <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
                     <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
                   </svg>
-                ), disabled: false },
+                ), disabled: true },
                 { id: 'facebook', label: 'Facebook', icon: (
                   <svg className="h-4 w-4" viewBox="0 0 24 24" fill="#1877F2" xmlns="http://www.w3.org/2000/svg">
                     <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/>
                   </svg>
-                ), disabled: false },
+                ), disabled: true },
                 { id: 'apple', label: 'Apple', icon: (
                   <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
                     <path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.62-1.458 3.579-2.91 1.163-1.696 1.64-3.342 1.66-3.428-.039-.013-3.182-1.222-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.502 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.56-1.702z"/>
@@ -100,7 +96,7 @@ export default function LoginPage() {
                   aria-disabled={provider.disabled}
                   onClick={() => {
                     if (!provider.disabled) {
-                      supabase.auth.signInWithOAuth({ provider: provider.id as any, options: { redirectTo: window.location.origin + "/dashboard" }});
+                      // Social sign-in returns when the self-hosted OAuth flow lands.
                     }
                   }}
                   className={`group relative h-12 w-full border border-white/10 bg-black transition-all font-semibold shadow-sm overflow-hidden ${provider.disabled ? 'text-white/40 cursor-not-allowed' : 'text-white hover:bg-white/10'}`}
@@ -135,7 +131,7 @@ export default function LoginPage() {
               <div className="space-y-2">
                 <Input
                   type="text"
-                  placeholder="Email address or phone number"
+                  placeholder="Email address"
                   className="h-14 text-base"
                   value={identifier}
                   error={error}
@@ -173,7 +169,7 @@ export default function LoginPage() {
                     if (error) setError("");
                   }}
                 />
-                <p className="text-[11px] text-white/40 pt-1">Only US/Canadian numbers are allowed.</p>
+                <p className="text-[11px] text-white/40 pt-1">We'll email you a 6-digit login code.</p>
               </div>
               <Button
                 type="submit"

@@ -28,6 +28,9 @@ Thumbs.db
 # Environment variables
 .env
 .env.*
+
+# Auto-generated dev JWT signing secret (apps/api/auth/tokens.go)
+.jwt_secret
 !.env.example
 apps/api/.env
 apps/app/.env

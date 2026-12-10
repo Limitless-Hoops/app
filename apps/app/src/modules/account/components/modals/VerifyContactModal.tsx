@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Dialog } from "@lh/ui";
 import VerifyCodeForm from "@/modules/auth/components/VerifyCodeForm";
-import { supabase } from "@/lib/supabase";
+import { apiFetch } from "@/lib/api";
 
 interface VerifyContactModalProps {
   isOpen: boolean;
@@ -18,21 +18,15 @@ export function VerifyContactModal({ isOpen, onClose, contactId, contactValue, c
   const [errorMsg, setErrorMsg] = useState("");
   const [resendSuccess, setResendSuccess] = useState(false);
 
-  const getAuthHeader = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    return { Authorization: `Bearer ${session?.access_token}` };
-  };
-
   const handleVerify = async (code: string) => {
     setIsVerifying(true);
     setErrorMsg("");
     setResendSuccess(false);
 
     try {
-      const headers = await getAuthHeader();
-      const res = await fetch(`http://localhost:3000/api/users/me/${contactType}/${contactId}/verify`, {
+      const res = await apiFetch(`/api/users/me/${contactType}/${contactId}/verify`, {
         method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code }),
       });
       
@@ -56,10 +50,8 @@ export function VerifyContactModal({ isOpen, onClose, contactId, contactValue, c
     setResendSuccess(false);
 
     try {
-      const headers = await getAuthHeader();
-      const res = await fetch(`http://localhost:3000/api/users/me/${contactType}/${contactId}/resend`, {
+      const res = await apiFetch(`/api/users/me/${contactType}/${contactId}/resend`, {
         method: "POST",
-        headers,
       });
       
       if (!res.ok) {

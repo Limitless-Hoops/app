@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Dialog, Button } from "@lh/ui";
-import { supabase } from "@/lib/supabase";
+import { apiFetch } from "@/lib/api";
 
 interface DisconnectSocialModalProps {
   isOpen: boolean;
@@ -18,28 +18,13 @@ export function DisconnectSocialModal({ isOpen, onClose, provider, onSuccess }: 
     setErrorMsg("");
     
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      // 1. Unlink from Supabase client-side FIRST
-      const { data: { user } } = await supabase.auth.getUser();
-      const identity = user?.identities?.find((i) => i.provider === provider);
-      
-      if (identity) {
-        const { error } = await supabase.auth.unlinkIdentity(identity);
-        if (error) throw error;
-      }
-
-      // 2. Call our backend to convert the source_provider to 'manual'
-      const res = await fetch(`http://localhost:3000/api/users/me/providers/${provider}/disconnect`, {
+      // Call our backend to convert the source_provider to 'manual'
+      const res = await apiFetch(`/api/users/me/providers/${provider}/disconnect`, {
         method: "POST",
-        headers: {
-          "Authorization": `Bearer ${session?.access_token}`
-        }
       });
       
       if (!res.ok) {
         const data = await res.json();
-        // Even if backend fails, Supabase identity is unlinked. We still throw to show error.
         throw new Error(data.error || "Failed to sync provider disconnection with server");
       }
       

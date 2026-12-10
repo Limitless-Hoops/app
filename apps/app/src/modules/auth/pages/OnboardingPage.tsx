@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Button, Input, Card, CardContent } from "@lh/ui";
 import { useNavigate } from "react-router-dom";
 import { formatPhone, normalizePhoneForAPI, getDateOfBirthMax } from "@lh/utils";
-import { supabase } from "@/lib/supabase";
+import { apiFetch, getAccessToken } from "@/lib/api";
 import { useAuth } from "@/modules/auth/contexts/AuthContext";
 
 export default function OnboardingPage() {
@@ -16,29 +16,19 @@ export default function OnboardingPage() {
     dob: "",
   });
 
-  // Pre-fill data from Google OAuth session
+  // Pre-fill email (and phone, if one is already on file) from the session
   useEffect(() => {
     if (session?.user) {
-      const metadata = session.user.user_metadata || {};
-      const fullName = metadata.full_name || metadata.name || "";
       const userEmail = session.user.email || "";
-      const userPhone = session.user.phone || "";
-      
-      let initialFirstName = "";
-      let initialLastName = "";
-      
-      if (fullName) {
-        const parts = fullName.trim().split(" ");
-        initialFirstName = parts[0];
-        initialLastName = parts.slice(1).join(" ");
-      }
+      const primaryPhone =
+        session.user.phones?.find((p) => p.is_primary)?.phone ??
+        session.user.phones?.[0]?.phone ??
+        "";
 
       setFormData(prev => ({
         ...prev,
-        firstName: prev.firstName || initialFirstName,
-        lastName: prev.lastName || initialLastName,
         email: prev.email || userEmail,
-        phoneNumber: prev.phoneNumber || (userPhone ? formatPhone(userPhone) : ""),
+        phoneNumber: prev.phoneNumber || (primaryPhone ? formatPhone(primaryPhone) : ""),
       }));
     }
   }, [session]);
@@ -71,13 +61,9 @@ export default function OnboardingPage() {
     if (!formData.lastName.trim()) {
       newErrors.lastName = "Last name is required";
     }
-    // C6: Email is required UNLESS the user authenticated via phone OTP
-    // (in which case session.user.email will be empty and phone is their identity)
-    const isPhoneOnlyUser = !session?.user?.email && !!session?.user?.phone;
-    if (!isPhoneOnlyUser) {
-      if (!formData.email.trim() || !formData.email.includes("@")) {
-        newErrors.email = "Valid email address is required";
-      }
+    // Sign-in is email-based, so the email is always required
+    if (!formData.email.trim() || !formData.email.includes("@")) {
+      newErrors.email = "Valid email address is required";
     }
     if (!formData.phoneNumber.trim()) {
       newErrors.phoneNumber = "Phone number is required";
@@ -98,17 +84,12 @@ export default function OnboardingPage() {
     setApiError("");
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
+      if (!getAccessToken()) {
         throw new Error("No active session. Please log in again.");
       }
 
-      const response = await fetch("http://localhost:3000/api/households", {
+      const response = await apiFetch("/api/households", {
         method: "POST",
-        headers: { 
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${session.access_token}`
-        },
         body: JSON.stringify({
           parent: {
             first_name: formData.firstName,
@@ -222,7 +203,7 @@ export default function OnboardingPage() {
                     onChange={handleChange}
                     placeholder="(555) 000-0000"
                     error={errors.phoneNumber}
-                    disabled={!!session?.user?.phone}
+                    disabled={(session?.user?.phones?.length ?? 0) > 0}
                     className="h-14 bg-white/5 px-4 text-base text-white placeholder:text-white/30 focus:ring-1 transition-colors border-white/10 focus:border-primary focus:ring-primary disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>

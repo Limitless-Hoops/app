@@ -1,10 +1,9 @@
-import { normalizePhoneForAPI } from "@lh/utils";
 import { useState } from "react";
 import { Card, CardContent } from "@lh/ui";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
 import VerifyCodeForm from "@/modules/auth/components/VerifyCodeForm";
-import { supabase } from "@/lib/supabase";
+import { requestOtp, saveTokens, verifyOtp } from "@/lib/api";
 import { useAuth } from "@/modules/auth/contexts/AuthContext";
 
 export default function VerifyPage() {
@@ -12,46 +11,37 @@ export default function VerifyPage() {
   // M2: Remove dead ?email= fallback — only read ?id=
   const identifier = searchParams.get("id");
   const navigate = useNavigate();
-  const { household } = useAuth();
+  const { loadSession } = useAuth();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // If there's no identifier in the query string, redirect back to login
-  if (!identifier) {
+  // Only email identifiers are issued now; send stragglers (or phone ids from
+  // old links) back to login.
+  if (!identifier || !identifier.includes("@")) {
     navigate("/login", { replace: true });
     return null;
   }
 
-  const isEmail = identifier.includes("@");
-
   const handleVerify = async (code: string) => {
     setLoading(true);
     setError("");
-    
-    const verifyPayload: any = {
-      token: code,
-      type: isEmail ? "email" : "sms",
-    };
-    
-    if (isEmail) {
-      verifyPayload.email = identifier;
-    } else {
-      verifyPayload.phone = normalizePhoneForAPI(identifier);
-    }
 
-    const { error } = await supabase.auth.verifyOtp(verifyPayload);
-    
-    setLoading(false);
+    const result = await verifyOtp(identifier, code);
 
-    if (error) {
-      setError(error.message);
+    if (!result.ok) {
+      setLoading(false);
+      setError(result.error);
       return;
     }
 
-    // H5: Navigate to dashboard for returning users, onboarding for new ones.
-    // After verifyOtp, onAuthStateChange fires and AuthContext fetches the household.
-    // Give it a moment, then check.
-    if (household) {
+    // Store the new tokens and load the session into context.
+    saveTokens(result.data.access_token, result.data.refresh_token);
+    await loadSession();
+    setLoading(false);
+
+    // H5: The verify response carries the household — returning users with a
+    // household go to the dashboard, new users to onboarding.
+    if (result.data.household) {
       navigate("/dashboard", { replace: true });
     } else {
       navigate("/auth/onboarding", { replace: true });
@@ -60,11 +50,7 @@ export default function VerifyPage() {
 
   const handleResend = async () => {
     setError("");
-    if (isEmail) {
-      await supabase.auth.signInWithOtp({ email: identifier });
-    } else {
-      await supabase.auth.signInWithOtp({ phone: normalizePhoneForAPI(identifier) });
-    }
+    await requestOtp(identifier);
   };
 
   return (
