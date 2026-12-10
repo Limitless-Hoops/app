@@ -34,7 +34,6 @@ const (
 
 var (
 	hmacKey   jwk.Key
-	parseSet  jwk.Set
 	secretRaw []byte
 )
 
@@ -59,12 +58,6 @@ func Init() error {
 		return fmt.Errorf("auth: import key: %w", err)
 	}
 	hmacKey = key
-
-	set := jwk.NewSet()
-	if err := set.AddKey(key); err != nil {
-		return fmt.Errorf("auth: build key set: %w", err)
-	}
-	parseSet = set
 	return nil
 }
 
@@ -136,7 +129,7 @@ func IssueAccessToken(userID, email, authMethod string) (string, error) {
 // ParseAccessToken verifies an access token's signature, expiry, and type,
 // returning its claims. It rejects refresh tokens and anything tampered with.
 func ParseAccessToken(tokenString string) (*Claims, error) {
-	token, err := jwt.Parse([]byte(tokenString), jwt.WithKeySet(parseSet))
+	token, err := jwt.Parse([]byte(tokenString), jwt.WithKey(jwa.HS256(), hmacKey))
 	if err != nil {
 		return nil, fmt.Errorf("auth: parse token: %w", err)
 	}
