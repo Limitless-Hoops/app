@@ -13,13 +13,13 @@ npm install
 ```
 
 ### Live Local Development
-Just run `npm run dev` (from `limitless-hoops/` root) — Vite automatically detects the sibling `../lh-ui` checkout for instant HMR with no build or publish step:
+Just run `npm run dev` (from `app/` root) — Vite automatically detects the sibling `../lh-ui` checkout for instant HMR with no build or publish step:
 ```bash
 npm run dev
 ```
 (Use `LH_UI_PATH=false npm run dev` to force the installed `node_modules/@lh/ui` package, or `LH_UI_PATH=/custom/path npm run dev` for a custom location.)
 
-Or via Docker Compose:
+Or run the full workspace stack (Postgres, Go API, booking app, and landing page) via `make dev` or `make up` from the parent [`Limitless-Hoops/limitless-hoops`](https://github.com/Limitless-Hoops/limitless-hoops) workspace, or run Docker Compose standalone from `app/`:
 ```bash
 GITHUB_TOKEN=$(gh auth token) docker compose -f docker-compose.yml -f docker-compose.lh-ui.yml up
 ```

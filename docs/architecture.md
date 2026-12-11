@@ -51,7 +51,7 @@ Company (Limitless Hoops)
 ## Folder Structure
 
 ```
-limitless-hoops/
+app/
 ├── apps/
 │   ├── app/                    → [city].limitlesshoops.com
 │   │   └── modules/            → Feature modules (independently developed)
