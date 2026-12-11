@@ -3,5 +3,10 @@
   "private": true,
   "workspaces": [
     "apps/*"
-  ]
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@lh/app",
+    "build": "npm run build --workspace=@lh/app",
+    "lint": "npm run lint --workspace=@lh/app"
+  }
 }

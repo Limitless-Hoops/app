@@ -12,11 +12,13 @@ npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"
 npm install
 ```
 
-### Live Local Development (`LH_UI_PATH`)
-To edit `../lh-ui` with instant Vite HMR in `apps/app` (no build or publish step):
+### Live Local Development
+Just run `npm run dev` (from `limitless-hoops/` root) — Vite automatically detects the sibling `../lh-ui` checkout for instant HMR with no build or publish step:
 ```bash
-LH_UI_PATH=../../lh-ui npm run dev --workspace=@lh/app
+npm run dev
 ```
+(Use `LH_UI_PATH=false npm run dev` to force the installed `node_modules/@lh/ui` package, or `LH_UI_PATH=/custom/path npm run dev` for a custom location.)
+
 Or via Docker Compose:
 ```bash
 GITHUB_TOKEN=$(gh auth token) docker compose -f docker-compose.yml -f docker-compose.lh-ui.yml up
