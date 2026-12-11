@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Dialog, Button, FormField } from "@lh/ui";
-import { formatPhone, normalizePhoneForAPI } from "@lh/utils";
+import { formatPhone, normalizePhoneForAPI } from "@lh/ui/utils";
 import { supabase } from "@/lib/supabase";
 
 interface AddGuardianModalProps {

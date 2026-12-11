@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Dialog, Button, FormField } from "@lh/ui";
-import { getDateOfBirthMax, formatPhone, normalizePhoneForAPI } from "@lh/utils";
+import { getDateOfBirthMax, formatPhone, normalizePhoneForAPI } from "@lh/ui/utils";
 import { supabase } from "@/lib/supabase";
 
 interface AddPlayerModalProps {

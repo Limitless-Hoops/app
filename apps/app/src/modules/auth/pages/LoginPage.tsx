@@ -1,8 +1,8 @@
-import { normalizePhoneForAPI, isValidEmailOrPhone, formatPhone } from "@lh/utils";
+import { normalizePhoneForAPI, isValidEmailOrPhone, formatPhone } from "@lh/ui/utils";
 import { useState } from "react";
 import { Button, Input, Card, CardContent } from "@lh/ui";
 import { useNavigate, Link } from "react-router-dom";
-import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
+import LogoImage from "@lh/ui/brand/limitless-hoops/limitless-hoops-horizontal-color.svg";
 import { supabase } from "@/lib/supabase";
 
 export default function LoginPage() {

@@ -1,1 +1,0 @@
-export { denverTeams } from './denver';
