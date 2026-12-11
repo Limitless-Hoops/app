@@ -1,7 +1,11 @@
 services:
   app-frontend:
-    image: node:22
-    command: sh -c "if [ -n \"$$GITHUB_TOKEN\" ]; then npm config set //npm.pkg.github.com/:_authToken \"$$GITHUB_TOKEN\"; fi && npm install && npm run dev --workspace=@lh/app -- --host 0.0.0.0 --port 5173"
+    image: limitless-hoops-app-frontend
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM node:22
+    command: sh -c "find /app/node_modules -maxdepth 1 -name '.*-*' -exec rm -rf {} + 2>/dev/null || true; if [ -n \"$$GITHUB_TOKEN\" ]; then npm config set //npm.pkg.github.com/:_authToken \"$$GITHUB_TOKEN\"; fi && npm install && npm run dev --workspace=@lh/app -- --host 0.0.0.0 --port 5173"
     working_dir: /app
     volumes:
       - .:/app
@@ -15,7 +19,11 @@ services:
     restart: unless-stopped
     
   postgres:
-    image: postgres:15-alpine
+    image: limitless-hoops-postgres
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM postgres:15-alpine
     environment:
       POSTGRES_USER: limitless
       POSTGRES_PASSWORD: limitless_test_password
