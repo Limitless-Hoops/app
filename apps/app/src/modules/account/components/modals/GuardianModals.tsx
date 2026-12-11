@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Dialog, Button, FormField } from "@lh/ui";
+import { Dialog, Button, FormField, SelectField } from "@lh/ui";
 import { formatPhone, normalizePhoneForAPI } from "@lh/ui/utils";
 import { supabase } from "@/lib/supabase";
 
@@ -62,17 +62,18 @@ export function AddGuardianModal({ isOpen, onClose, players = [] }: AddGuardianM
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title="Add Notification Contact" description="Add an emergency contact or family member to receive updates for a dependent.">
       <div className="mt-6 space-y-4">
-        <div>
-          <label className="block text-sm font-medium text-white/70 mb-2">Select Player</label>
-          <select 
-            className="w-full bg-black/40 border border-white/20 rounded-lg px-4 py-2.5 text-white placeholder:text-white/30 focus:outline-none focus:ring-2 focus:ring-primary/50 transition-shadow appearance-none"
-            value={playerId}
-            onChange={(e) => setPlayerId(e.target.value)}
-          >
-            <option value="" disabled>Choose a dependent...</option>
-            {players.map(p => <option key={p.id} value={p.id}>{p.first_name} {p.last_name}</option>)}
-          </select>
-        </div>
+        <SelectField
+          label="Select Player"
+          value={playerId}
+          onChange={(e) => setPlayerId(e.target.value)}
+          options={[
+            { value: "", label: "Choose a dependent...", disabled: true },
+            ...players.map((p) => ({
+              value: p.id,
+              label: `${p.first_name} ${p.last_name}`,
+            })),
+          ]}
+        />
         <div className="grid grid-cols-2 gap-4">
           <FormField label="First Name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
           <FormField label="Last Name" value={lastName} onChange={(e) => setLastName(e.target.value)} />

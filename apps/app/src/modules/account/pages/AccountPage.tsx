@@ -1,6 +1,20 @@
 import { useState, useEffect } from "react";
 import DashboardLayout from "@/modules/dashboard/components/DashboardLayout";
-import { Card, CardContent, Input, Button, FormField, CustomTooltip, ListCard } from "@lh/ui";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Checkbox,
+  CustomTooltip,
+  EmptyState,
+  FormField,
+  Input,
+  ListCard,
+  SocialProviderIcon,
+  Tabs,
+} from "@lh/ui";
 import { formatPhone, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/ui/utils";
 import { useSearchParams } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
@@ -23,9 +37,6 @@ const TABS = [
   { id: "billing", label: "Subscription & Billing" },
   { id: "advanced", label: "Advanced" },
 ];
-
-/** Shared card class applied to every section card */
-const cardClass = "border-white/10 bg-black/40 backdrop-blur-2xl shadow-xl shadow-black/50";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -122,24 +133,16 @@ function PersonalInfoTab({ household }: { household: any }) {
   };
 
   return (
-    <Card className={cardClass}>
+    <Card variant="glass">
       <CardContent className="p-6 sm:p-8 space-y-6">
         <div>
           <h2 className="text-xl font-bold text-white mb-1">Personal Information</h2>
           <p className="text-sm text-white/50">Manage your basic profile details.</p>
         </div>
 
-        {errorMsg && (
-          <div className="bg-red-900/20 border border-red-500/50 rounded-lg p-3">
-            <p className="text-sm text-red-400">{errorMsg}</p>
-          </div>
-        )}
-        
-        {saveSuccess && (
-          <div className="bg-green-900/20 border border-green-500/50 rounded-lg p-3">
-            <p className="text-sm text-green-400">Changes saved successfully!</p>
-          </div>
-        )}
+        {errorMsg && <Alert variant="destructive">{errorMsg}</Alert>}
+
+        {saveSuccess && <Alert variant="success">Changes saved successfully!</Alert>}
 
         <div className="grid gap-6 sm:grid-cols-2">
           <FormField
@@ -392,7 +395,7 @@ function SecurityTab({ household: _household }: { household: any }) {
   // We count verified manual emails and distinct provider identities
 
   return (
-    <Card className={cardClass}>
+    <Card variant="glass">
       <CardContent className="p-6 sm:p-8 space-y-8">
         <div>
           <h2 className="text-xl font-bold text-white mb-1">Login & Security</h2>
@@ -450,21 +453,15 @@ function SecurityTab({ household: _household }: { household: any }) {
                         ) : (
                           <span className="text-sm text-white font-medium">{emailItem.email}</span>
                         )}
-                        {emailItem.is_primary && (
-                          <span className="text-xs bg-white/15 text-white font-semibold px-2 py-0.5 rounded">
-                            PRIMARY
-                          </span>
-                        )}
+                        {emailItem.is_primary && <Badge>PRIMARY</Badge>}
                         {isAuthIdentity && (
                           <CustomTooltip content="You are currently signed in with this email.">
-                            <span className="text-xs text-amber-400/80 cursor-help">
-                              Current Session
+                            <span>
+                              <Badge variant="warning" className="cursor-help">Current Session</Badge>
                             </span>
                           </CustomTooltip>
                         )}
-                        {!emailItem.is_verified && (
-                          <span className="text-xs text-yellow-500/80">⚠ Unverified</span>
-                        )}
+                        {!emailItem.is_verified && <Badge variant="warning">Unverified</Badge>}
                       </div>
 
                       {/* Right: actions */}
@@ -472,9 +469,10 @@ function SecurityTab({ household: _household }: { household: any }) {
                         {!emailItem.is_primary && (
                           <Button
                             variant="outline"
+                            size="xs"
                             onClick={() => canSetPrimary && handleSetPrimaryEmail(emailItem.id)}
                             disabled={!canSetPrimary}
-                            className="border-white/20 hover:bg-white/10 text-xs h-8 px-3 disabled:opacity-30 disabled:cursor-not-allowed"
+                            className="border-white/20 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
                           >
                             Set as Primary
                           </Button>
@@ -483,10 +481,11 @@ function SecurityTab({ household: _household }: { household: any }) {
                         {!emailItem.is_verified && (
                           <Button
                             variant="outline"
+                            size="xs"
                             onClick={() => {
                               setVerifyContact({ id: emailItem.id, value: emailItem.email, type: "emails" });
                             }}
-                            className="border-yellow-500/30 text-yellow-500/80 hover:bg-yellow-500/10 hover:text-yellow-400 hover:border-yellow-500/50 text-xs h-8 px-3"
+                            className="border-yellow-500/30 text-yellow-500/80 hover:bg-yellow-500/10 hover:text-yellow-400 hover:border-yellow-500/50"
                           >
                             Verify
                           </Button>
@@ -497,8 +496,9 @@ function SecurityTab({ household: _household }: { household: any }) {
                             <span>
                               <Button
                                 variant="ghost"
+                                size="xs"
                                 disabled
-                                className="text-white/40 text-xs h-8 px-3 disabled:opacity-30 disabled:cursor-not-allowed"
+                                className="text-white/40 disabled:opacity-30 disabled:cursor-not-allowed"
                               >
                                 Remove
                               </Button>
@@ -509,16 +509,18 @@ function SecurityTab({ household: _household }: { household: any }) {
                             {(!emailItem.source_provider || emailItem.source_provider === 'manual') && editingEmailId !== emailItem.id && (
                               <Button
                                 variant="ghost"
+                                size="xs"
                                 onClick={() => { setEditingEmailId(emailItem.id); setEditEmailValue(emailItem.email); }}
-                                className="text-white/40 hover:text-white hover:bg-white/10 text-xs h-8 px-3"
+                                className="text-white/40 hover:text-white hover:bg-white/10"
                               >
                                 Edit
                               </Button>
                             )}
                             <Button
                               variant="ghost"
+                              size="xs"
                               onClick={() => handleRemoveEmail(emailItem.id)}
-                              className="text-white/40 hover:text-red-400 hover:bg-red-900/20 text-xs h-8 px-3"
+                              className="text-white/40 hover:text-red-400 hover:bg-red-900/20"
                             >
                               Remove
                             </Button>
@@ -544,7 +546,7 @@ function SecurityTab({ household: _household }: { household: any }) {
                 error={newEmail && !isValidEmail(newEmail) ? "Please enter a valid email address." : undefined}
                 className="bg-white/5 border-white/10 text-white"
               />
-              {addEmailError && <p className="text-sm text-red-400 font-medium">{addEmailError}</p>}
+              {addEmailError && <Alert variant="destructive">{addEmailError}</Alert>}
               <div className="flex gap-2">
                 <Button
                   onClick={handleAddEmail}
@@ -621,21 +623,15 @@ function SecurityTab({ household: _household }: { household: any }) {
                         ) : (
                           <span className="text-sm text-white font-medium">{formatPhone(phoneItem.phone)}</span>
                         )}
-                        {phoneItem.is_primary && (
-                          <span className="text-xs bg-white/15 text-white font-semibold px-2 py-0.5 rounded">
-                            PRIMARY
-                          </span>
-                        )}
+                        {phoneItem.is_primary && <Badge>PRIMARY</Badge>}
                         {isAuthIdentity && (
                           <CustomTooltip content="You are currently signed in with this phone number.">
-                            <span className="text-xs text-amber-400/80 cursor-help">
-                              Current Session
+                            <span>
+                              <Badge variant="warning" className="cursor-help">Current Session</Badge>
                             </span>
                           </CustomTooltip>
                         )}
-                        {!phoneItem.is_verified && (
-                          <span className="text-xs text-yellow-500/80">⚠ Unverified</span>
-                        )}
+                        {!phoneItem.is_verified && <Badge variant="warning">Unverified</Badge>}
                       </div>
 
                       {/* Right: actions */}
@@ -643,9 +639,10 @@ function SecurityTab({ household: _household }: { household: any }) {
                         {!phoneItem.is_primary && (
                           <Button
                             variant="outline"
+                            size="xs"
                             onClick={() => canSetPrimary && handleSetPrimaryPhone(phoneItem.id)}
                             disabled={!canSetPrimary}
-                            className="border-white/20 hover:bg-white/10 text-xs h-8 px-3 disabled:opacity-30 disabled:cursor-not-allowed"
+                            className="border-white/20 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
                           >
                             Set as Primary
                           </Button>
@@ -654,10 +651,11 @@ function SecurityTab({ household: _household }: { household: any }) {
                         {!phoneItem.is_verified && (
                           <Button
                             variant="outline"
+                            size="xs"
                             onClick={() => {
                               setVerifyContact({ id: phoneItem.id, value: phoneItem.phone, type: "phones" });
                             }}
-                            className="border-yellow-500/30 text-yellow-500/80 hover:bg-yellow-500/10 hover:text-yellow-400 hover:border-yellow-500/50 text-xs h-8 px-3"
+                            className="border-yellow-500/30 text-yellow-500/80 hover:bg-yellow-500/10 hover:text-yellow-400 hover:border-yellow-500/50"
                           >
                             Verify
                           </Button>
@@ -668,8 +666,9 @@ function SecurityTab({ household: _household }: { household: any }) {
                             <span>
                               <Button
                                 variant="ghost"
+                                size="xs"
                                 disabled
-                                className="text-white/40 text-xs h-8 px-3 disabled:opacity-30 disabled:cursor-not-allowed"
+                                className="text-white/40 disabled:opacity-30 disabled:cursor-not-allowed"
                               >
                                 Remove
                               </Button>
@@ -680,16 +679,18 @@ function SecurityTab({ household: _household }: { household: any }) {
                             {editingPhoneId !== phoneItem.id && (
                               <Button
                                 variant="ghost"
+                                size="xs"
                                 onClick={() => { setEditingPhoneId(phoneItem.id); setEditPhoneValue(phoneItem.phone); }}
-                                className="text-white/40 hover:text-white hover:bg-white/10 text-xs h-8 px-3"
+                                className="text-white/40 hover:text-white hover:bg-white/10"
                               >
                                 Edit
                               </Button>
                             )}
                             <Button
                               variant="ghost"
+                              size="xs"
                               onClick={() => handleRemovePhone(phoneItem.id)}
-                              className="text-white/40 hover:text-red-400 hover:bg-red-900/20 text-xs h-8 px-3"
+                              className="text-white/40 hover:text-red-400 hover:bg-red-900/20"
                             >
                               Remove
                             </Button>
@@ -714,7 +715,7 @@ function SecurityTab({ household: _household }: { household: any }) {
                 error={newPhone && !isValidPhone(newPhone) ? "Please enter a valid 10-digit phone number." : undefined}
                 className="bg-white/5 border-white/10 text-white"
               />
-              {addPhoneError && <p className="text-sm text-red-400 font-medium">{addPhoneError}</p>}
+              {addPhoneError && <Alert variant="destructive">{addPhoneError}</Alert>}
               <div className="flex gap-2">
                 <Button
                   onClick={handleAddPhone}
@@ -762,21 +763,9 @@ function SecurityTab({ household: _household }: { household: any }) {
               const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
               const providerIdentities = identities.filter((i) => i.provider === provider);
               
-              // Helper to render the provider icon
               const ProviderIcon = () => (
                 <div className="bg-white p-1.5 rounded-full flex items-center justify-center w-8 h-8 shrink-0">
-                  {provider === "google" && (
-                    <svg className="h-5 w-5" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                      <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
-                      <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
-                      <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
-                      <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
-                    </svg>
-                  )}
-                  {provider === "facebook" && (
-                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="#1877F2" xmlns="http://www.w3.org/2000/svg"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/></svg>
-                  )}
-
+                  <SocialProviderIcon provider={provider} className="h-5 w-5" />
                 </div>
               );
 
@@ -817,11 +806,8 @@ function SecurityTab({ household: _household }: { household: any }) {
                       <ProviderIcon />
                       <div>
                         <p className="font-semibold text-white">{providerName}</p>
-                        <div className="flex flex-col mt-0.5">
-                          <p className="text-xs text-green-400 font-medium flex items-center gap-1">
-                            <span className="h-1.5 w-1.5 bg-green-500 rounded-full inline-block"></span>
-                            Connected
-                          </p>
+                        <div className="flex flex-col mt-1">
+                          <Badge variant="success" size="sm" dot className="w-fit">Connected</Badge>
                           {(identityName || identityEmail) && (
                             <p className="text-[11px] text-white/50 mt-1">
                               {identityName && <span>{identityName}</span>}
@@ -959,7 +945,7 @@ function NotificationsTab({ household }: { household: any }) {
   return (
     <div className="space-y-8">
       {/* Section 1 — My Notification Preferences */}
-      <Card className={cardClass}>
+      <Card variant="glass">
         <CardContent className="p-6 sm:p-8 space-y-6">
           <div>
             <h2 className="text-xl font-bold text-white mb-1">My Notification Preferences</h2>
@@ -971,9 +957,10 @@ function NotificationsTab({ household }: { household: any }) {
           {notifLoading ? (
             <p className="text-sm text-white/40">Loading preferences...</p>
           ) : contactIds.length === 0 ? (
-            <p className="text-sm text-white/40 italic">
-              No notification preferences found. Add emails or phone numbers in Login &amp; Security.
-            </p>
+            <EmptyState
+              compact
+              description="No notification preferences found. Add emails or phone numbers in Login & Security."
+            />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -999,11 +986,7 @@ function NotificationsTab({ household }: { household: any }) {
                         <td className="py-4 pr-4">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-white font-medium">{contactLabel}</span>
-                            {isPrimary && (
-                              <span className="text-xs bg-white/15 text-white font-semibold px-2 py-0.5 rounded">
-                                PRIMARY
-                              </span>
-                            )}
+                            {isPrimary && <Badge size="sm">PRIMARY</Badge>}
                           </div>
                         </td>
                         {NOTIFICATION_CATEGORIES.map((cat) => {
@@ -1019,14 +1002,13 @@ function NotificationsTab({ household }: { household: any }) {
                                   </span>
                                 </CustomTooltip>
                               ) : pref ? (
-                                <label className="inline-flex items-center cursor-pointer">
-                                  <input
-                                    type="checkbox"
+                                <div className="inline-flex items-center justify-center">
+                                  <Checkbox
                                     checked={pref.enabled}
                                     onChange={() => handleToggle(pref)}
-                                    className="w-4 h-4 accent-primary cursor-pointer"
+                                    aria-label={`${cat.label} notifications for ${contactLabel}`}
                                   />
-                                </label>
+                                </div>
                               ) : (
                                 <span className="text-white/20">—</span>
                               )}
@@ -1044,7 +1026,7 @@ function NotificationsTab({ household }: { household: any }) {
       </Card>
 
       {/* Section 2 — Household Contacts */}
-      <Card className={cardClass}>
+      <Card variant="glass">
         <CardContent className="p-6 sm:p-8 space-y-6">
           <div>
             <h2 className="text-xl font-bold text-white mb-1">Household Contacts</h2>
@@ -1054,9 +1036,7 @@ function NotificationsTab({ household }: { household: any }) {
           </div>
 
           {otherGuardians.length === 0 ? (
-            <p className="text-sm text-white/40 italic">
-              No other guardians in this household.
-            </p>
+            <EmptyState compact description="No other guardians in this household." />
           ) : (
             <div className="flex flex-col gap-3">
               {otherGuardians.map((user: any) => (
@@ -1100,7 +1080,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
   return (
     <div className="space-y-8">
       {/* Primary Account & Notification Contacts */}
-      <Card className={cardClass}>
+      <Card variant="glass">
         <CardContent className="p-6 sm:p-8 space-y-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
@@ -1116,9 +1096,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
               <div>
                 <div className="flex items-center gap-2">
                   <p className="font-semibold text-white">{household.owner.first_name} {household.owner.last_name}</p>
-                  <span className="text-[10px] bg-white/15 text-white font-bold px-1.5 py-0.5 rounded tracking-wide">
-                    ACCOUNT OWNER
-                  </span>
+                  <Badge size="sm">ACCOUNT OWNER</Badge>
                 </div>
                 <p className="text-xs text-white/50 mt-0.5">
                   {household.owner.emails?.find((e: any) => e.is_primary)?.email || household.owner.email} &bull; {formatPhone(household.owner.phones?.find((p: any) => p.is_primary)?.phone || household.owner.phone)}
@@ -1126,7 +1104,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
               </div>
               <CustomTooltip content="You are the primary account owner." align="right">
                 <span>
-                  <Button variant="ghost" disabled className="text-white/40 text-xs h-8 px-3 disabled:opacity-30 disabled:cursor-not-allowed">Remove</Button>
+                  <Button variant="ghost" size="xs" disabled className="text-white/40 disabled:opacity-30 disabled:cursor-not-allowed">Remove</Button>
                 </span>
               </CustomTooltip>
             </ListCard>
@@ -1138,23 +1116,21 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
               <div>
                 <div className="flex items-center gap-2">
                   <p className="font-semibold text-white">{contact.first_name} {contact.last_name}</p>
-                  <span className="text-[10px] bg-white/10 text-white/70 px-1.5 py-0.5 rounded tracking-wide border border-white/10">
-                    {contact.relationship}
-                  </span>
+                  <Badge variant="secondary" size="sm">{contact.relationship}</Badge>
                 </div>
                 <p className="text-xs text-white/50 mt-0.5">
                   {contact.email} &bull; {formatPhone(contact.phone)}
                 </p>
                 <p className="text-xs text-emerald-400 mt-1">Receives updates for {contact.playerName}</p>
               </div>
-              <Button variant="ghost" onClick={() => setGuardianToRemove(contact)} className="text-white/40 hover:text-red-400 hover:bg-red-900/20 text-xs h-8 px-3">Remove</Button>
+              <Button variant="ghost" size="xs" onClick={() => setGuardianToRemove(contact)} className="text-white/40 hover:text-red-400 hover:bg-red-900/20">Remove</Button>
             </ListCard>
           ))}
         </CardContent>
       </Card>
 
       {/* Dependents */}
-      <Card className={cardClass}>
+      <Card variant="glass">
         <CardContent className="p-6 sm:p-8 space-y-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
@@ -1174,7 +1150,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
             </ListCard>
           ))}
           {(!household?.players || household.players.length === 0) && (
-            <p className="text-sm text-white/40 italic">No players added yet.</p>
+            <EmptyState compact description="No players added yet." />
           )}
         </CardContent>
       </Card>
@@ -1193,11 +1169,13 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: any, 
 function BillingTab({ household }: { household: any }) {
   const [stripeAction, setStripeAction] = useState<"upgrade" | "cancel" | null>(null);
   const [loading, setLoading] = useState(false);
+  const [billingError, setBillingError] = useState("");
 
   const handleCheckout = async (planType: string) => {
+    setBillingError("");
     const playerId = household?.players?.[0]?.id;
     if (!playerId) {
-      alert("Please add a player to your household before upgrading your plan.");
+      setBillingError("Please add a player to your household before upgrading your plan.");
       return;
     }
 
@@ -1220,19 +1198,25 @@ function BillingTab({ household }: { household: any }) {
       }
     } catch (err) {
       console.error(err);
-      alert("Error initiating checkout");
+      setBillingError("Error initiating checkout. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <Card className={cardClass}>
+    <Card variant="glass">
       <CardContent className="p-6 sm:p-8 space-y-6">
         <div>
           <h2 className="text-xl font-bold text-white mb-1">Subscription & Billing</h2>
           <p className="text-sm text-white/50">Manage your membership plan and payment methods.</p>
         </div>
+
+        {billingError && (
+          <Alert variant="destructive" onDismiss={() => setBillingError("")}>
+            {billingError}
+          </Alert>
+        )}
 
         <div className="bg-linear-to-r from-primary/20 to-transparent border border-primary/30 rounded-lg p-6">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
@@ -1272,7 +1256,7 @@ function AdvancedTab() {
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
   return (
-    <Card className="border-red-900/30 bg-black/40 backdrop-blur-2xl shadow-xl shadow-black/50">
+    <Card variant="danger">
       <CardContent className="p-6 sm:p-8 space-y-6">
         <div>
           <h2 className="text-xl font-bold text-red-500 mb-1">Danger Zone</h2>
@@ -1323,22 +1307,14 @@ export default function AccountPage() {
     <DashboardLayout>
       {/* Global Error Alert */}
       {globalLinkError && (
-        <div className="w-full mb-8">
-          <div className="bg-red-500/10 border border-red-500/50 text-red-400 px-4 py-3 rounded-lg flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-2 duration-300">
-            <div className="flex items-center gap-3">
-              <svg className="w-5 h-5 text-red-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-              <div>
-                <h3 className="text-sm font-bold text-white">Identity Linking Failed</h3>
-                <p className="text-sm mt-0.5">{globalLinkError}</p>
-              </div>
-            </div>
-            <button onClick={() => setGlobalLinkError("")} className="text-white/50 hover:text-white transition-colors p-2">
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
-            </button>
-          </div>
-        </div>
+        <Alert
+          variant="destructive"
+          title="Identity Linking Failed"
+          onDismiss={() => setGlobalLinkError("")}
+          className="mb-8"
+        >
+          {globalLinkError}
+        </Alert>
       )}
       <div className="flex flex-col lg:flex-row gap-8 pb-12">
 
@@ -1347,21 +1323,13 @@ export default function AccountPage() {
           <div className="sticky top-24">
             <h1 className="text-2xl font-bold tracking-tight text-white uppercase mb-6 hidden lg:block">Account Settings</h1>
 
-            <nav className="flex lg:flex-col gap-2 overflow-x-auto pb-4 lg:pb-0">
-              {TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`cursor-pointer whitespace-nowrap rounded-lg px-4 py-3 text-left text-sm font-medium transition-colors ${
-                    activeTab === tab.id
-                      ? "bg-primary/20 text-white border border-primary/50"
-                      : "text-white/60 hover:bg-white/5 hover:text-white border border-transparent"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </nav>
+            <Tabs
+              items={TABS}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              orientation="responsive"
+              ariaLabel="Account Settings"
+            />
           </div>
         </aside>
 

@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
+import { LoadingScreen } from "@lh/ui";
 import { useAuth } from "../contexts/AuthContext";
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { session, household, loading } = useAuth();
-  
-  if (loading) return <div className="min-h-screen bg-black flex items-center justify-center text-white">Loading...</div>;
-  
+
+  if (loading) return <LoadingScreen />;
+
   if (!session) {
     return <Navigate to="/login" replace />;
   }
@@ -20,9 +21,9 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 
 export function PublicRoute({ children }: { children: ReactNode }) {
   const { session, household, loading } = useAuth();
-  
-  if (loading) return <div className="min-h-screen bg-black flex items-center justify-center text-white">Loading...</div>;
-  
+
+  if (loading) return <LoadingScreen />;
+
   if (session) {
     if (household) {
       return <Navigate to="/dashboard" replace />;
@@ -36,9 +37,9 @@ export function PublicRoute({ children }: { children: ReactNode }) {
 
 export function OnboardingRoute({ children }: { children: ReactNode }) {
   const { session, household, loading } = useAuth();
-  
-  if (loading) return <div className="min-h-screen bg-black flex items-center justify-center text-white">Loading...</div>;
-  
+
+  if (loading) return <LoadingScreen />;
+
   if (!session) {
     return <Navigate to="/login" replace />;
   }

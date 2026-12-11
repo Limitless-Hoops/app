@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Dialog } from "@lh/ui";
+import { Alert, Dialog } from "@lh/ui";
 import VerifyCodeForm from "@/modules/auth/components/VerifyCodeForm";
 import { supabase } from "@/lib/supabase";
 
@@ -77,8 +77,8 @@ export function VerifyContactModal({ isOpen, onClose, contactId, contactValue, c
   return (
     <Dialog isOpen={isOpen} onClose={onClose}>
       <div className="flex flex-col gap-4">
-        {errorMsg && <p className="text-sm text-red-400 text-center">{errorMsg}</p>}
-        {resendSuccess && <p className="text-sm text-green-400 text-center">Code resent successfully.</p>}
+        {errorMsg && <Alert variant="destructive">{errorMsg}</Alert>}
+        {resendSuccess && <Alert variant="success">Code resent successfully.</Alert>}
         <VerifyCodeForm 
           identifier={contactValue} 
           onVerify={handleVerify} 
