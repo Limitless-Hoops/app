@@ -45,7 +45,7 @@ func createOTP(targetID string, targetType string) (*models.ContactVerification,
 func sendEmailOTP(email string, code string) error {
 	apiKey := os.Getenv("RESEND_API_KEY")
 	if apiKey == "" {
-		log.Printf("⚠️  RESEND_API_KEY not set. Mocking email to %s with code %s\n", email, code)
+		log.Printf("RESEND_API_KEY not set. Mocking email to %s with code %s\n", email, code)
 		return nil
 	}
 
@@ -75,7 +75,7 @@ func sendEmailOTP(email string, code string) error {
 // Send OTP via Twilio
 func sendPhoneOTP(phone string, code string) error {
 	// TODO: implement Twilio SDK here when credentials are added
-	log.Printf("⚠️  TWILIO not configured. Mocking SMS to %s with code %s\n", phone, code)
+	log.Printf("TWILIO not configured. Mocking SMS to %s with code %s\n", phone, code)
 	return nil
 }
 

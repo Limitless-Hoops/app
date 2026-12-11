@@ -20,7 +20,7 @@ export default function NotFound() {
 
         <div className="relative mb-6 animate-bounce">
           <div className="text-8xl sm:text-[120px] drop-shadow-[0_0_40px_rgba(220,38,38,0.4)]">
-            🏀
+
           </div>
         </div>
 

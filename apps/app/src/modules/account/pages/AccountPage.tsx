@@ -137,7 +137,7 @@ function PersonalInfoTab({ household }: { household: any }) {
         
         {saveSuccess && (
           <div className="bg-green-900/20 border border-green-500/50 rounded-lg p-3">
-            <p className="text-sm text-green-400">✅ Changes saved successfully!</p>
+            <p className="text-sm text-green-400">Changes saved successfully!</p>
           </div>
         )}
 
@@ -458,7 +458,7 @@ function SecurityTab({ household: _household }: { household: any }) {
                         {isAuthIdentity && (
                           <CustomTooltip content="You are currently signed in with this email.">
                             <span className="text-xs text-amber-400/80 cursor-help">
-                              🔑 Current Session
+                              Current Session
                             </span>
                           </CustomTooltip>
                         )}
@@ -629,7 +629,7 @@ function SecurityTab({ household: _household }: { household: any }) {
                         {isAuthIdentity && (
                           <CustomTooltip content="You are currently signed in with this phone number.">
                             <span className="text-xs text-amber-400/80 cursor-help">
-                              🔑 Current Session
+                              Current Session
                             </span>
                           </CustomTooltip>
                         )}
@@ -1015,7 +1015,7 @@ function NotificationsTab({ household }: { household: any }) {
                               {isSecurityPrimary ? (
                                 <CustomTooltip content="Cannot disable security notifications on your primary contact." align="right">
                                   <span className="text-lg cursor-help">
-                                    🔒
+                                    
                                   </span>
                                 </CustomTooltip>
                               ) : pref ? (

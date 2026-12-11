@@ -11,8 +11,8 @@ import (
 )
 
 type CreateCheckoutRequest struct {
-	PlayerID  string `json:"player_id"`
-	PlanType  string `json:"plan_type"` // e.g., "player_early_upfront", "player_early_installments"
+	PlayerID string `json:"player_id"`
+	PlanType string `json:"plan_type"` // e.g., "player_early_upfront", "player_early_installments"
 }
 
 func CreateCheckoutSession(c *fiber.Ctx) error {
@@ -26,7 +26,7 @@ func CreateCheckoutSession(c *fiber.Ctx) error {
 	if err := database.DB.First(&player, "id = ?", req.PlayerID).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Player not found"})
 	}
-	
+
 	// Get household ID of the authenticated user
 	sub, _ := c.Locals("user_id").(string)
 	var household models.Household
@@ -75,7 +75,7 @@ func CreateCheckoutSession(c *fiber.Ctx) error {
 	domain := "http://localhost:5173" // Frontend URL for dev
 	params := &stripe.CheckoutSessionParams{
 		PaymentMethodTypes: stripe.StringSlice([]string{"card"}),
-		Mode: stripe.String(mode),
+		Mode:               stripe.String(mode),
 		LineItems: []*stripe.CheckoutSessionLineItemParams{
 			{
 				PriceData: priceData,

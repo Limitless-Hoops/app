@@ -78,7 +78,7 @@ export function VerifyContactModal({ isOpen, onClose, contactId, contactValue, c
     <Dialog isOpen={isOpen} onClose={onClose}>
       <div className="flex flex-col gap-4">
         {errorMsg && <p className="text-sm text-red-400 text-center">{errorMsg}</p>}
-        {resendSuccess && <p className="text-sm text-green-400 text-center">✅ Code resent successfully.</p>}
+        {resendSuccess && <p className="text-sm text-green-400 text-center">Code resent successfully.</p>}
         <VerifyCodeForm 
           identifier={contactValue} 
           onVerify={handleVerify} 

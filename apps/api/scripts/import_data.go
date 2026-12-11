@@ -92,13 +92,6 @@ func main() {
 				continue
 			}
 
-			// Create Household
-			householdID := uuid.New().String()
-			household := models.Household{ID: householdID}
-			if err := tx.Save(&household).Error; err != nil {
-				return err
-			}
-
 			// Create User (Parent)
 			userID := uuid.New().String()
 			user := models.User{
@@ -166,20 +159,16 @@ func main() {
 				}
 			}
 
-			// Link User to Household
-			hu := models.HouseholdUser{
-				HouseholdID: householdID,
-				UserID:      userID,
-				Role:        "Primary",
-			}
-			if err := tx.Save(&hu).Error; err != nil {
+			// Create Household owned by the parent
+			householdID := uuid.New().String()
+			household := models.Household{ID: householdID, OwnerID: userID}
+			if err := tx.Save(&household).Error; err != nil {
 				return err
 			}
 
 			// Create Player (assigning personID so all legacy references match)
 			player := models.Player{
 				ID:                  personID,
-				HouseholdID:         householdID,
 				FirstName:           row["PlayerName"],
 				Grade2027_28:        row["Grade2027_28"],
 				ReferenceSchoolYear: row["ReferenceSchoolYear"],
@@ -191,6 +180,15 @@ func main() {
 				Notes:               row["Notes"],
 			}
 			if err := tx.Save(&player).Error; err != nil {
+				return err
+			}
+
+			// Link Player to Household
+			hp := models.HouseholdPlayer{
+				HouseholdID: householdID,
+				PlayerID:    personID,
+			}
+			if err := tx.Save(&hp).Error; err != nil {
 				return err
 			}
 		}
@@ -308,5 +306,5 @@ func main() {
 		database.DB.Save(&seat)
 	}
 
-	log.Println("✅ Data migration complete!")
+	log.Println("Data migration complete!")
 }

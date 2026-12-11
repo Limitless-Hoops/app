@@ -32,5 +32,9 @@ Thumbs.db
 apps/api/.env
 apps/app/.env
 
+# Go build artifacts
+apps/api/api
+apps/api/tmp/
+
 # AI Workspace Documentation
 AGENTS.md
