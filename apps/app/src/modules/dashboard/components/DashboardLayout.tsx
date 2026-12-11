@@ -1,5 +1,5 @@
 import React from "react";
-import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
+import LogoImage from "@lh/ui/brand/limitless-hoops/limitless-hoops-horizontal-color.svg";
 import { Link } from "react-router-dom";
 
 import { Footer } from "@lh/ui";

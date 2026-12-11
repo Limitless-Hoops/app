@@ -1,8 +1,8 @@
-import { normalizePhoneForAPI } from "@lh/utils";
+import { normalizePhoneForAPI } from "@lh/ui/utils";
 import { useState } from "react";
 import { Card, CardContent } from "@lh/ui";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
+import LogoImage from "@lh/ui/brand/limitless-hoops/limitless-hoops-horizontal-color.svg";
 import VerifyCodeForm from "@/modules/auth/components/VerifyCodeForm";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/modules/auth/contexts/AuthContext";

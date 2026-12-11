@@ -1,6 +1,6 @@
 import { Card, CardContent } from "@lh/ui";
 import { Link } from "react-router-dom";
-import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
+import LogoImage from "@lh/ui/brand/limitless-hoops/limitless-hoops-horizontal-color.svg";
 
 export default function TermsOfServicePage() {
   return (

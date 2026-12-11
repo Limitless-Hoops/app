@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Button, Input, Card, CardContent } from "@lh/ui";
 import { useNavigate } from "react-router-dom";
-import { formatPhone, normalizePhoneForAPI, getDateOfBirthMax } from "@lh/utils";
+import { formatPhone, normalizePhoneForAPI, getDateOfBirthMax } from "@lh/ui/utils";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/modules/auth/contexts/AuthContext";
 
