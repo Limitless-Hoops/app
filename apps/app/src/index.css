@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@source "../../../packages/ui/src";
 
-/* Import the shared Limitless Hoops design system variables */
-@import "../../../packages/ui/src/globals.css";
+/* Import the shared Limitless Hoops design system variables & component sources */
+@import "@lh/ui/globals.css";

@@ -1,6 +1,6 @@
 import { Button } from "@lh/ui";
 import { useNavigate } from "react-router-dom";
-import LogoImage from "@lh/ui/assets/lh-branding/logo-horizontal.svg";
+import LogoImage from "@lh/ui/brand/limitless-hoops/limitless-hoops-horizontal-color.svg";
 
 export default function NotFound() {
   const navigate = useNavigate();

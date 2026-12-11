@@ -1,17 +1,37 @@
 # Limitless Hoops Booking System 2.0
 
-This repository contains the next-generation booking and management system for Limitless Hoops. The architecture is designed to support a robust web-first experience, paving the way for a dedicated native mobile app in the future.
+This repository contains the core booking web application (`apps/app`) and Go backend API (`apps/api`) for Limitless Hoops. Shared UI primitives, design tokens, utilities, and geographic brand assets live in the standalone [`Limitless-Hoops/lh-ui`](https://github.com/Limitless-Hoops/lh-ui) package (`@limitless-hoops/ui`, installed under the `@lh/ui` alias).
+
+## Shared UI & Brand Consumption (`@lh/ui`)
+
+### First-Time GitHub Packages Auth
+GitHub Packages requires `read:packages` scope to install `@limitless-hoops/ui`:
+```bash
+gh auth refresh -h github.com -s read:packages
+npm config set //npm.pkg.github.com/:_authToken "$(gh auth token)"
+npm install
+```
+
+### Live Local Development (`LH_UI_PATH`)
+To edit `../lh-ui` with instant Vite HMR in `apps/app` (no build or publish step):
+```bash
+LH_UI_PATH=../../lh-ui npm run dev --workspace=@lh/app
+```
+Or via Docker Compose:
+```bash
+GITHUB_TOKEN=$(gh auth token) docker compose -f docker-compose.yml -f docker-compose.lh-ui.yml up
+```
 
 ## Finalized Tech Stack
 
-### Frontend (Web Apps & Landing Page)
-*   **Framework:** React
+### Frontend (`apps/app`)
+*   **Framework:** React 19 + Vite 8
 *   **Language:** TypeScript
-*   **Styling:** TailwindCSS
-*   **Data Fetching/State:** TanStack Query
+*   **Styling:** Tailwind CSS v4 (`@import "@lh/ui/globals.css"`)
+*   **Shared UI & Brand:** `@lh/ui` (`npm:@limitless-hoops/ui`)
 *   **Future Mobile App:** Flutter & Dart (to be built against the stabilized Go API)
 
-### Backend (API & Business Logic)
+### Backend (`apps/api`)
 *   **Language:** Go
 *   **Framework:** Fiber
 *   **Database ORM:** GORM

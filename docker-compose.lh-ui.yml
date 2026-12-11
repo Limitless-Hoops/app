@@ -1,0 +1,6 @@
+services:
+  app-frontend:
+    volumes:
+      - ../lh-ui:/lh-ui
+    environment:
+      - LH_UI_PATH=/lh-ui
