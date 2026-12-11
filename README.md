@@ -2,6 +2,8 @@
 
 This repository contains the core booking web application (`apps/app`) and Go backend API (`apps/api`) for Limitless Hoops. Shared UI primitives, design tokens, utilities, and geographic brand assets live in the standalone [`Limitless-Hoops/lh-ui`](https://github.com/Limitless-Hoops/lh-ui) package (`@limitless-hoops/ui`, installed under the `@lh/ui` alias).
 
+> **Local Workspace Setup:** Clone [`Limitless-Hoops/limitless-hoops`](https://github.com/Limitless-Hoops/limitless-hoops) **first**, and then clone all app repositories (`lh-ui`, `app`, and `landing-page`) into its `apps/` directory (e.g., via `make setup` in `limitless-hoops`). Run `make dev` or `make up` from `limitless-hoops` to start the full stack, or `npm run dev` here once `apps/lh-ui`, `apps/app`, and `apps/landing-page` are in place.
+
 ## Shared UI & Brand Consumption (`@lh/ui`)
 
 ### First-Time GitHub Packages Auth
