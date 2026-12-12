@@ -65,7 +65,7 @@ export function AddGuardianModal({ isOpen, onClose, players = [] }: AddGuardianM
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title="Add Notification Contact" description="Add an emergency contact or family member to receive updates for a dependent.">
-      <div className="mt-6 space-y-4">
+      <div className="space-y-3.5">
         <SelectField
           label="Select Player"
           value={playerId}
@@ -78,17 +78,17 @@ export function AddGuardianModal({ isOpen, onClose, players = [] }: AddGuardianM
             })),
           ]}
         />
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-3">
           <FormField label="First Name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
           <FormField label="Last Name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
         </div>
         <FormField label="Relationship (e.g. Grandparent)" value={relationship} onChange={(e) => setRelationship(e.target.value)} />
         <FormField label="Email Address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <FormField label="Phone Number" type="tel" prefixText="+1" value={phone} onChange={(e) => setPhone(formatPhone(e.target.value))} />
-        <div className="mt-8 flex justify-end gap-3">
-          <Button variant="ghost" onClick={onClose} disabled={isSubmitting} className="text-white hover:bg-white/10">Cancel</Button>
-          <Button onClick={handleSave} disabled={isSubmitting || !playerId}>
-            {isSubmitting ? "Adding..." : "Add Contact"}
+        <div className="pt-2 flex justify-end gap-2.5">
+          <Button variant="ghost" onClick={onClose} disabled={isSubmitting}>Cancel</Button>
+          <Button loading={isSubmitting} onClick={handleSave} disabled={isSubmitting || !playerId}>
+            {isSubmitting ? "Adding..." : "Add contact"}
           </Button>
         </div>
       </div>
@@ -132,11 +132,11 @@ export function RemoveGuardianModal({ isOpen, onClose, contact }: RemoveGuardian
   if (!contact) return null;
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} title="Remove Contact" description={`Are you sure you want to remove ${contact.first_name} ${contact.last_name}? They will no longer receive notifications for ${contact.playerName}.`}>
-      <div className="mt-8 flex justify-end gap-3">
-        <Button variant="ghost" onClick={onClose} disabled={isSubmitting} className="text-white hover:bg-white/10">Cancel</Button>
-        <Button variant="destructive" onClick={handleRemove} disabled={isSubmitting}>
-          {isSubmitting ? "Removing..." : "Remove Contact"}
+    <Dialog isOpen={isOpen} onClose={onClose} variant="danger" title="Remove Contact" description={`Are you sure you want to remove ${contact.first_name} ${contact.last_name}? They will no longer receive notifications for ${contact.playerName}.`}>
+      <div className="pt-2 flex justify-end gap-2.5">
+        <Button variant="ghost" onClick={onClose} disabled={isSubmitting}>Cancel</Button>
+        <Button variant="destructive" loading={isSubmitting} onClick={handleRemove} disabled={isSubmitting}>
+          {isSubmitting ? "Removing..." : "Remove contact"}
         </Button>
       </div>
     </Dialog>

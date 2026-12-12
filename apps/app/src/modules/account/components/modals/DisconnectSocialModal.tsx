@@ -57,6 +57,7 @@ export function DisconnectSocialModal({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
+      variant="danger"
       title={`Disconnect ${providerName}?`}
       description={
         accountLabel
@@ -64,7 +65,7 @@ export function DisconnectSocialModal({
           : `Are you sure you want to unlink your ${providerName} account?`
       }
     >
-      <div className="mt-4 space-y-4 text-sm text-white/70">
+      <div className="space-y-3.5 text-xs sm:text-sm text-zinc-300">
         <p>
           You will no longer be able to use this <strong>{providerName}</strong> connection to sign in or use connected features.
         </p>
@@ -73,21 +74,21 @@ export function DisconnectSocialModal({
           <strong>Security Recommendation:</strong> We recommend keeping multiple verified login methods connected so you never lose access to your account.
         </Alert>
 
-        <p className="text-xs text-white/50">
+        <p className="text-xs text-zinc-500">
           Note: Your primary email and phone remain on file, so you can always sign in with your primary email even after disconnecting {providerName}.
         </p>
       </div>
 
       {errorMsg && (
-        <Alert variant="destructive" className="mt-6">
+        <Alert variant="destructive" className="mt-4">
           {errorMsg}
         </Alert>
       )}
-      <div className="mt-8 flex justify-end gap-3">
-        <Button variant="ghost" onClick={onClose} disabled={isSubmitting} className="text-white hover:bg-white/10">
+      <div className="mt-5 flex justify-end gap-2.5">
+        <Button variant="ghost" onClick={onClose} disabled={isSubmitting}>
           Cancel
         </Button>
-        <Button variant="destructive" onClick={handleDisconnect} disabled={isSubmitting}>
+        <Button variant="destructive" loading={isSubmitting} onClick={handleDisconnect} disabled={isSubmitting}>
           {isSubmitting ? "Disconnecting..." : "Disconnect"}
         </Button>
       </div>

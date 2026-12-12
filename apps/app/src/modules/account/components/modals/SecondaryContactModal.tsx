@@ -85,48 +85,44 @@ function SecondaryContactModalInner({
       title={`${providerLabel} Connected`}
       description={`Would you like to save the contact information from ${providerLabel} as a secondary contact on your Limitless Hoops account?`}
     >
-      <div className="mt-4 space-y-4 text-sm text-white/80">
+      <div className="space-y-3 text-xs sm:text-sm text-zinc-300">
         {suggested_email && (
-          <div className="rounded-lg border border-white/10 bg-white/5 p-3 space-y-1">
-            <Checkbox
-              checked={addEmail}
-              onChange={(e) => setAddEmail(e.target.checked)}
-              label={`Add ${suggested_email} as a secondary email`}
-            />
-            <p className="pl-6 text-xs text-white/50">
-              {suggested_email_verified
+          <Checkbox
+            variant="card"
+            checked={addEmail}
+            onChange={(e) => setAddEmail(e.target.checked)}
+            label={`Add ${suggested_email} as a secondary email`}
+            description={
+              suggested_email_verified
                 ? "Verified by provider — ready for account notifications."
-                : "Will be added as unverified until you confirm it."}
-            </p>
-          </div>
+                : "Will be added as unverified until you confirm it."
+            }
+          />
         )}
 
         {suggested_phone && (
-          <div className="rounded-lg border border-white/10 bg-white/5 p-3 space-y-1">
-            <Checkbox
-              checked={addPhone}
-              onChange={(e) => setAddPhone(e.target.checked)}
-              label={`Add ${suggested_phone} as a secondary phone`}
-            />
-            <p className="pl-6 text-xs text-white/50">
-              Added as a secondary contact number on your profile.
-            </p>
-          </div>
+          <Checkbox
+            variant="card"
+            checked={addPhone}
+            onChange={(e) => setAddPhone(e.target.checked)}
+            label={`Add ${suggested_phone} as a secondary phone`}
+            description="Added as a secondary contact number on your profile."
+          />
         )}
 
-        <p className="text-xs text-white/50">
+        <p className="text-xs text-zinc-500">
           Your primary email and phone remain unchanged. Adding a secondary contact here does not prevent that email or phone from being used as the primary login on a separate Limitless Hoops account.
         </p>
 
         {errorMsg && <Alert variant="destructive">{errorMsg}</Alert>}
       </div>
 
-      <div className="mt-8 flex justify-end gap-3">
-        <Button variant="ghost" onClick={handleDismiss} disabled={submitting} className="text-white hover:bg-white/10">
+      <div className="mt-5 flex justify-end gap-2.5">
+        <Button variant="ghost" onClick={handleDismiss} disabled={submitting}>
           Skip
         </Button>
-        <Button onClick={handleConfirm} disabled={submitting || (!addEmail && !addPhone)}>
-          {submitting ? "Saving..." : "Add Secondary Contact"}
+        <Button loading={submitting} onClick={handleConfirm} disabled={submitting || (!addEmail && !addPhone)}>
+          {submitting ? "Saving..." : "Add secondary contact"}
         </Button>
       </div>
     </Dialog>

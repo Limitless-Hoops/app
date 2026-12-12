@@ -1,7 +1,8 @@
 
 import { useState } from "react";
 import { Alert, BrandLogo, Card, CardContent, PageShell } from "@lh/ui";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { isValidEmailOrPhone } from "@lh/ui/utils";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import VerifyCodeForm from "@/modules/auth/components/VerifyCodeForm";
 import { requestOtp, saveTokens, verifyOtp } from "@/lib/api";
 import { useAuth } from "@/modules/auth/contexts/auth-context";
@@ -9,16 +10,18 @@ import { useAuth } from "@/modules/auth/contexts/auth-context";
 export default function VerifyPage() {
   const [searchParams] = useSearchParams();
   const identifier = searchParams.get("id");
+  const location = useLocation();
   const navigate = useNavigate();
   const { loadSession } = useAuth();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [devCode, setDevCode] = useState<string | undefined>(() => {
+    const state = location.state as { devCode?: string } | null;
+    return typeof state?.devCode === "string" ? state.devCode : undefined;
+  });
 
-  // Only email identifiers are issued now; send stragglers (or phone ids from
-  // old links) back to login.
-  if (!identifier || !identifier.includes("@")) {
-    navigate("/login", { replace: true });
-    return null;
+  if (!identifier || !isValidEmailOrPhone(identifier)) {
+    return <Navigate to="/login" replace />;
   }
 
   const handleVerify = async (code: string) => {
@@ -48,19 +51,27 @@ export default function VerifyPage() {
 
   const handleResend = async () => {
     setError("");
-    await requestOtp(identifier);
+    const result = await requestOtp(identifier);
+    if (!result.ok) {
+      setError(result.error || "Failed to resend code");
+      return;
+    }
+    if (result.dev_sms_code) {
+      setDevCode(result.dev_sms_code);
+    }
   };
 
   return (
     <PageShell maxWidth="md">
-      <div className="mb-10 text-center flex flex-col items-center animate-in fade-in slide-in-from-bottom-4 duration-700">
-        <BrandLogo size="lg" className="drop-shadow-2xl" />
+      <div className="mb-6 text-center flex flex-col items-center lh-enter-up">
+        <BrandLogo size="md" />
       </div>
 
-      <Card variant="glass" className="w-full animate-in fade-in slide-in-from-bottom-6 duration-1000 delay-150 fill-mode-both">
-        <CardContent className="pt-8 px-6 sm:px-8 pb-8">
+      <Card variant="glass" className="w-full lh-enter-up" style={{ animationDelay: "60ms" }}>
+        <CardContent className="p-5 sm:p-6">
           <VerifyCodeForm
             identifier={identifier}
+            devCode={devCode}
             onVerify={handleVerify}
             onResend={handleResend}
             loading={loading}

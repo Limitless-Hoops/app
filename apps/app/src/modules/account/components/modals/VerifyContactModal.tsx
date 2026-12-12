@@ -93,18 +93,18 @@ function VerifyContactModalInner({
 
   return (
     <Dialog isOpen={isOpen} onClose={() => onClose(false)}>
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3.5">
         {helperText && (
-          <p className="text-xs text-white/60 text-center bg-white/5 border border-white/10 rounded-lg px-3 py-2">
+          <p className="text-xs text-zinc-400 text-center bg-white/[0.03] border border-white/[0.08] rounded-lg px-3 py-2">
             {helperText}
           </p>
         )}
         {contactType === "phones" && liveDevCode && (
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-center space-y-1">
+          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-center space-y-0.5">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
               Simulated SMS (Free Dev Mode)
             </p>
-            <p className="text-xs text-white/80">
+            <p className="text-xs text-zinc-200">
               Twilio is not configured, so no SMS cost is incurred. Your test code is{" "}
               <span className="font-mono font-bold text-white tracking-widest select-all">
                 {liveDevCode}
@@ -120,7 +120,7 @@ function VerifyContactModalInner({
           onResend={handleResend}
           loading={isVerifying}
         />
-        {isResending && <p className="text-xs text-white/50 text-center">Sending new code...</p>}
+        {isResending && <p className="text-xs text-zinc-400 text-center">Sending new code...</p>}
       </div>
     </Dialog>
   );

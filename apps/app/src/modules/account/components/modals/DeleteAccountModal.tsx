@@ -18,10 +18,11 @@ export function DeleteAccountModal({ isOpen, onClose }: DeleteAccountModalProps)
     <Dialog 
       isOpen={isOpen} 
       onClose={onClose}
+      variant="danger"
       title="Delete Account"
       description="This action is permanent and cannot be undone. You will lose access to the platform immediately, and no refunds will be issued for active memberships."
     >
-      <div className="mt-6 space-y-4">
+      <div className="space-y-4">
         <Alert variant="destructive">
           If you just want to stop being charged, you can{" "}
           <span className="font-bold underline cursor-pointer hover:text-white" onClick={() => console.log("redirect to Stripe")}>
@@ -37,16 +38,16 @@ export function DeleteAccountModal({ isOpen, onClose }: DeleteAccountModalProps)
           placeholder="DELETE"
         />
 
-        <div className="mt-8 flex justify-end gap-3">
-          <Button variant="ghost" onClick={onClose} className="text-white hover:bg-white/10">
-            Keep Account
+        <div className="pt-2 flex justify-end gap-2.5">
+          <Button variant="ghost" onClick={onClose}>
+            Keep account
           </Button>
           <Button 
             variant="destructive" 
             onClick={handleDelete}
             disabled={confirmText !== "DELETE"}
           >
-            Permanently Delete
+            Permanently delete
           </Button>
         </div>
       </div>

@@ -46,17 +46,17 @@ export default function OAuthCallbackPage() {
 
   return (
     <PageShell maxWidth="md">
-      <div className="mb-8 text-center flex flex-col items-center">
-        <BrandLogo size="lg" className="drop-shadow-2xl" />
+      <div className="mb-6 text-center flex flex-col items-center lh-enter-up">
+        <BrandLogo size="md" />
       </div>
-      <Card variant="glass" className="w-full">
-        <CardContent className="p-6 sm:p-8 space-y-6">
+      <Card variant="glass" className="w-full lh-enter-up" style={{ animationDelay: "60ms" }}>
+        <CardContent className="p-5 sm:p-6 space-y-4">
           <Alert variant="destructive" title="Sign-In Could Not Be Completed">
             {error}
           </Alert>
           <Link to="/login" className="block">
-            <Button className="w-full" size="lg">
-              Back to Login
+            <Button fullWidth>
+              Back to login
             </Button>
           </Link>
         </CardContent>

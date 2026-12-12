@@ -17,15 +17,23 @@ import type {
 import { AuthContext } from "./auth-context";
 
 // Normalizes the raw user object from GET /api/auth/me into the frontend's
-// AuthUser shape (derives a top-level `email` from the primary email row).
-function normalizeUser(raw: RawUser, connections: ConnectedAccount[] = []): AuthUser {
+// AuthUser shape (deriving primary `email` and `phone` top-level fields).
+function normalizeUser(
+  raw: RawUser,
+  connections: ConnectedAccount[] = [],
+  authMethod?: string,
+): AuthUser {
   const emails: AuthUserContact[] = raw?.emails ?? [];
   const phones: AuthUserContact[] = raw?.phones ?? [];
   const primaryEmail =
     emails.find((e) => e.is_primary)?.email ?? emails[0]?.email ?? "";
+  const primaryPhone =
+    phones.find((p) => p.is_primary)?.phone ?? phones[0]?.phone ?? "";
   return {
     id: raw?.id ?? "",
     email: primaryEmail,
+    phone: primaryPhone,
+    auth_method: authMethod,
     first_name: raw?.first_name,
     last_name: raw?.last_name,
     dob: raw?.dob,
@@ -85,7 +93,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const next: AuthSession = {
         // getAccessToken() reflects any refresh that apiFetch may have performed
         access_token: getAccessToken() ?? "",
-        user: normalizeUser(data.user, Array.isArray(data.connections) ? data.connections : []),
+        user: normalizeUser(
+          data.user,
+          Array.isArray(data.connections) ? data.connections : [],
+          typeof data.auth_method === "string" ? data.auth_method : undefined,
+        ),
       };
       setSession(next);
       setHousehold((data.household as Household | null | undefined) ?? null);

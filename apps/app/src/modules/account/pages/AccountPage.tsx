@@ -6,12 +6,13 @@ import {
   Button,
   Card,
   CardContent,
-  Checkbox,
   CustomTooltip,
   EmptyState,
   FormField,
   Input,
   ListCard,
+  Skeleton,
+  Switch,
   Tabs,
 } from "@lh/ui";
 import { formatPhone, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/ui/utils";
@@ -20,6 +21,7 @@ import {
   API_BASE,
   apiFetch,
   dismissOAuthLinkResult,
+  fetchAuthConfig,
   fetchMyConnections,
   fetchOAuthLinkResult,
   fetchOAuthProviders,
@@ -89,8 +91,8 @@ const CAPABILITY_LABELS: Record<string, string> = {
 
 function ProviderIconBadge({ provider }: { provider: OAuthProviderId }) {
   return (
-    <div className="bg-white p-1.5 rounded-full flex items-center justify-center w-8 h-8 shrink-0 text-black">
-      <OAuthProviderIcon provider={provider} className="h-5 w-5" />
+    <div className="bg-white p-1 rounded-full flex items-center justify-center w-7 h-7 shrink-0 text-black">
+      <OAuthProviderIcon provider={provider} className="h-4 w-4" />
     </div>
   );
 }
@@ -168,30 +170,28 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
 
   return (
     <Card variant="glass">
-      <CardContent className="p-6 sm:p-8 space-y-6">
+      <CardContent className="p-5 space-y-5">
         <div>
-          <h2 className="text-xl font-bold text-white mb-1">Personal Information</h2>
-          <p className="text-sm text-white/50">Manage your basic profile details.</p>
+          <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Personal Information</h2>
+          <p className="text-xs sm:text-sm text-zinc-400">Manage your basic profile details.</p>
         </div>
 
         {errorMsg && <Alert variant="destructive">{errorMsg}</Alert>}
 
         {saveSuccess && <Alert variant="success">Changes saved successfully!</Alert>}
 
-        <div className="grid gap-6 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             label="First Name"
             value={firstName}
             error={firstNameError}
             onChange={(e) => setFirstName(e.target.value)}
-            className="bg-white/5 border-white/10 text-white"
           />
           <FormField
             label="Last Name"
             value={lastName}
             error={lastNameError}
             onChange={(e) => setLastName(e.target.value)}
-            className="bg-white/5 border-white/10 text-white"
           />
         </div>
 
@@ -202,15 +202,16 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
           max={getDateOfBirthMax(18)}
           onChange={(e) => setDob(e.target.value)}
           hint="Used to verify you are 18 or older to manage your dependents."
-          className="bg-white/5 border-white/10 text-white w-full sm:w-1/2"
+          containerClassName="w-full sm:w-1/2"
         />
 
-        <div className="pt-4 flex justify-end">
-          <Button 
-            onClick={handleSave} 
+        <div className="pt-2 flex justify-end">
+          <Button
+            loading={isSaving}
+            onClick={handleSave}
             disabled={isSaving || !!firstNameError || !!lastNameError || !firstName || !lastName || !dob}
           >
-            {isSaving ? "Saving..." : "Save Changes"}
+            {isSaving ? "Saving..." : "Save changes"}
           </Button>
         </div>
       </CardContent>
@@ -254,6 +255,7 @@ function SecurityTab({
   // Connected accounts & provider metadata
   const [connections, setConnections] = useState<ConnectedAccount[]>([]);
   const [providerCatalog, setProviderCatalog] = useState<OAuthProviderInfo[]>([]);
+  const [phoneLoginEnabled, setPhoneLoginEnabled] = useState(true);
   const [connectingProvider, setConnectingProvider] = useState<string | null>(null);
   const [pendingLinkResult, setPendingLinkResult] = useState<LinkResult | null>(null);
 
@@ -282,16 +284,18 @@ function SecurityTab({
   const fetchContacts = useCallback(async () => {
     if (!session?.access_token) return;
     try {
-      const [emailRes, phoneRes, conns, providers] = await Promise.all([
+      const [emailRes, phoneRes, conns, providers, authCfg] = await Promise.all([
         apiFetch("/api/users/me/emails"),
         apiFetch("/api/users/me/phones"),
         fetchMyConnections(),
         fetchOAuthProviders(),
+        fetchAuthConfig(),
       ]);
       if (emailRes.ok) setEmails(await emailRes.json());
       if (phoneRes.ok) setPhones(await phoneRes.json());
       setConnections(conns);
       if (providers.length > 0) setProviderCatalog(providers);
+      setPhoneLoginEnabled(authCfg.phone_login_enabled);
     } catch (err) {
       console.error("Failed to fetch contacts:", err);
     }
@@ -552,10 +556,10 @@ function SecurityTab({
 
   return (
     <Card variant="glass">
-      <CardContent className="p-6 sm:p-8 space-y-8">
+      <CardContent className="p-5 space-y-6">
         <div>
-          <h2 className="text-xl font-bold text-white mb-1">Login & Security</h2>
-          <p className="text-sm text-white/50">Manage your email addresses, phone numbers, and connected accounts.</p>
+          <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Login &amp; Security</h2>
+          <p className="text-xs sm:text-sm text-zinc-400">Manage your email addresses, phone numbers, and connected accounts.</p>
         </div>
 
         {contactActionError && (
@@ -565,22 +569,26 @@ function SecurityTab({
         )}
 
         {/* ── Email Addresses ── */}
-        <div className="space-y-4">
-          <div className="border-b border-white/10 pb-2">
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80">
+        <div className="space-y-3">
+          <div className="border-b border-white/[0.08] pb-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
               Email Addresses
             </h3>
-            <p className="text-xs text-white/45 mt-1">
+            <p className="text-xs text-zinc-500 mt-0.5">
               Your primary email is your core sign-in address. Secondary emails are for additional notifications and cannot be used to log in to this account.
             </p>
           </div>
 
           {contactsLoading ? (
-            <p className="text-sm text-white/40">Loading...</p>
+            <div className="space-y-2">
+              <Skeleton className="h-12" />
+              <Skeleton className="h-12" />
+            </div>
           ) : (
             <div className="flex flex-col gap-2">
               {emails.map((emailItem) => {
-                const isAuthIdentity = emailItem.email === session?.user?.email;
+                const isAuthIdentity =
+                  emailItem.email === session?.user?.email && session?.user?.auth_method !== "phone";
                 const canRemove = !emailItem.is_primary && emails.length > 1;
                 const canSetPrimary = !emailItem.is_primary && emailItem.is_verified;
 
@@ -592,53 +600,53 @@ function SecurityTab({
                   : undefined;
 
                 return (
-                  <ListCard key={emailItem.id} className="flex-col sm:flex-col items-stretch sm:items-stretch">
+                  <ListCard key={emailItem.id} layout="stacked">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between w-full gap-3">
                       {/* Left: address + badges */}
                       <div className="flex flex-wrap items-center gap-2 flex-1">
                         {editingEmailId === emailItem.id ? (
                           <div className="flex items-center gap-2 w-full max-w-sm">
-                            <Input 
-                              value={editEmailValue} 
+                            <Input
+                              inputSize="sm"
+                              variant="glass"
+                              value={editEmailValue}
                               onChange={(e) => setEditEmailValue(e.target.value)}
-                              className="h-8 text-sm px-2 bg-black/40 border-white/20 text-white"
                               autoFocus
                               onKeyDown={(e) => { if (e.key === 'Enter') handleSaveEmailEdit(emailItem.id); else if (e.key === 'Escape') setEditingEmailId(null); }}
                             />
-                            <Button size="sm" className="h-8" onClick={() => handleSaveEmailEdit(emailItem.id)}>Save</Button>
-                            <Button variant="ghost" size="sm" className="h-8 text-white/50 hover:text-white" onClick={() => setEditingEmailId(null)}>Cancel</Button>
+                            <Button size="xs" onClick={() => handleSaveEmailEdit(emailItem.id)}>Save</Button>
+                            <Button variant="ghost" size="xs" onClick={() => setEditingEmailId(null)}>Cancel</Button>
                           </div>
                         ) : (
-                          <span className="text-sm text-white font-medium">{emailItem.email}</span>
+                          <span className="text-sm text-zinc-100 font-medium">{emailItem.email}</span>
                         )}
-                        {emailItem.is_primary && <Badge>PRIMARY</Badge>}
+                        {emailItem.is_primary && <Badge size="sm">Primary</Badge>}
                         {isAuthIdentity && (
                           <CustomTooltip content="You are currently signed in with this email.">
                             <span>
-                              <Badge variant="warning" className="cursor-help">Current Session</Badge>
+                              <Badge variant="warning" size="sm" className="cursor-help">Current Session</Badge>
                             </span>
                           </CustomTooltip>
                         )}
-                        {!emailItem.is_verified && <Badge variant="warning">Unverified</Badge>}
+                        {!emailItem.is_verified && <Badge variant="warning" size="sm">Unverified</Badge>}
                       </div>
 
                       {/* Right: actions */}
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {!emailItem.is_primary && (
                           <Button
                             variant="outline"
                             size="xs"
                             onClick={() => canSetPrimary && handleSetPrimaryEmail(emailItem.id)}
                             disabled={!canSetPrimary}
-                            className="border-white/20 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
                           >
-                            Set as Primary
+                            Set primary
                           </Button>
                         )}
                         
                         {!emailItem.is_verified && (
                           <Button
-                            variant="outline"
+                            variant="warning"
                             size="xs"
                             onClick={() => {
                               void apiFetch(`/api/users/me/emails/${encodeURIComponent(emailItem.id)}/resend`, {
@@ -646,7 +654,6 @@ function SecurityTab({
                               });
                               setVerifyContact({ id: emailItem.id, value: emailItem.email, type: "emails" });
                             }}
-                            className="border-yellow-500/30 text-yellow-500/80 hover:bg-yellow-500/10 hover:text-yellow-400 hover:border-yellow-500/50"
                           >
                             Verify
                           </Button>
@@ -657,7 +664,6 @@ function SecurityTab({
                             variant="ghost"
                             size="xs"
                             onClick={() => { setEditingEmailId(emailItem.id); setEditEmailValue(emailItem.email); }}
-                            className="text-white/40 hover:text-white hover:bg-white/10"
                           >
                             Edit
                           </Button>
@@ -670,7 +676,6 @@ function SecurityTab({
                                 variant="ghost"
                                 size="xs"
                                 disabled
-                                className="text-white/40 disabled:opacity-30 disabled:cursor-not-allowed"
                               >
                                 Remove
                               </Button>
@@ -678,10 +683,9 @@ function SecurityTab({
                           </CustomTooltip>
                         ) : (
                           <Button
-                            variant="ghost"
+                            variant="ghost-danger"
                             size="xs"
                             onClick={() => handleRemoveEmail(emailItem.id)}
-                            className="text-white/40 hover:text-red-400 hover:bg-red-900/20"
                           >
                             Remove
                           </Button>
@@ -697,28 +701,28 @@ function SecurityTab({
 
           {/* Add Email inline form */}
           {showAddEmail ? (
-            <div className="border border-white/10 rounded-lg p-4 space-y-3 bg-white/5">
+            <div className="border border-white/[0.08] rounded-lg p-3.5 space-y-3 bg-white/[0.025]">
               <FormField
                 label="New Email Address"
                 type="email"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
                 error={newEmail && !isValidEmail(newEmail) ? "Please enter a valid email address." : undefined}
-                className="bg-white/5 border-white/10 text-white"
               />
               {addEmailError && <Alert variant="destructive">{addEmailError}</Alert>}
               <div className="flex gap-2">
                 <Button
+                  size="sm"
+                  loading={addEmailLoading}
                   onClick={handleAddEmail}
                   disabled={addEmailLoading || !newEmail || !isValidEmail(newEmail)}
-                  className="text-sm"
                 >
-                  {addEmailLoading ? "Sending..." : "Send Verification"}
+                  {addEmailLoading ? "Sending..." : "Send verification"}
                 </Button>
                 <Button
                   variant="ghost"
+                  size="sm"
                   onClick={() => { setShowAddEmail(false); setNewEmail(""); }}
-                  className="text-white/50 hover:text-white text-sm"
                 >
                   Cancel
                 </Button>
@@ -726,38 +730,40 @@ function SecurityTab({
             </div>
           ) : (
             emails.length >= 2 ? (
-              <p className="text-xs text-white/50 italic">Maximum of 2 emails allowed per account.</p>
+              <p className="text-xs text-zinc-500 italic">Maximum of 2 emails allowed per account.</p>
             ) : (
               <Button
                 variant="outline"
+                size="sm"
                 onClick={() => setShowAddEmail(true)}
-                className="border-white/20 hover:bg-white/10 text-sm"
               >
-                + Add Email
+                + Add email
               </Button>
             )
           )}
         </div>
 
         {/* ── Phone Numbers ── */}
-        <div className="space-y-4">
-          <div className="border-b border-white/10 pb-2">
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80">
+        <div className="space-y-3">
+          <div className="border-b border-white/[0.08] pb-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
               Phone Numbers
             </h3>
-            <p className="text-xs text-white/45 mt-1">
+            <p className="text-xs text-zinc-500 mt-0.5">
               Your primary phone is kept on file for account security. Secondary phone numbers receive notifications only and cannot be used to sign in.
             </p>
           </div>
 
           {contactsLoading ? (
-            <p className="text-sm text-white/40">Loading...</p>
+            <div className="space-y-2">
+              <Skeleton className="h-12" />
+              <Skeleton className="h-12" />
+            </div>
           ) : (
             <div className="flex flex-col gap-2">
               {phones.map((phoneItem) => {
-                // Sign-in is email-only on the self-hosted stack, so no phone
-                // number is an auth identity.
-                const isAuthIdentity = false;
+                const isAuthIdentity =
+                  session?.user?.auth_method === "phone" && phoneItem.phone === session?.user?.phone;
                 const canRemove = !phoneItem.is_primary && phones.length > 1 && !isAuthIdentity;
                 const canSetPrimary = !phoneItem.is_primary;
 
@@ -768,54 +774,54 @@ function SecurityTab({
                   : undefined;
 
                 return (
-                  <ListCard key={phoneItem.id} className="flex-col sm:flex-col items-stretch sm:items-stretch">
+                  <ListCard key={phoneItem.id} layout="stacked">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between w-full gap-3">
                       {/* Left: number + badges */}
                       <div className="flex flex-wrap items-center gap-2 flex-1">
                         {editingPhoneId === phoneItem.id ? (
                           <div className="flex items-center gap-2 w-full max-w-sm">
-                            <Input 
-                              value={editPhoneValue} 
+                            <Input
+                              inputSize="sm"
+                              variant="glass"
+                              value={editPhoneValue}
                               onChange={(e) => setEditPhoneValue(formatPhone(e.target.value))}
                               prefixText="+1"
-                              className="h-8 text-sm px-2 bg-black/40 border-white/20 text-white"
                               autoFocus
                               onKeyDown={(e) => { if (e.key === 'Enter') handleSavePhoneEdit(phoneItem.id); else if (e.key === 'Escape') setEditingPhoneId(null); }}
                             />
-                            <Button size="sm" className="h-8" onClick={() => handleSavePhoneEdit(phoneItem.id)}>Save</Button>
-                            <Button variant="ghost" size="sm" className="h-8 text-white/50 hover:text-white" onClick={() => setEditingPhoneId(null)}>Cancel</Button>
+                            <Button size="xs" onClick={() => handleSavePhoneEdit(phoneItem.id)}>Save</Button>
+                            <Button variant="ghost" size="xs" onClick={() => setEditingPhoneId(null)}>Cancel</Button>
                           </div>
                         ) : (
-                          <span className="text-sm text-white font-medium">{formatPhone(phoneItem.phone)}</span>
+                          <span className="text-sm text-zinc-100 font-medium tabular-nums">{formatPhone(phoneItem.phone)}</span>
                         )}
-                        {phoneItem.is_primary && <Badge>PRIMARY</Badge>}
+                        {phoneItem.is_primary && <Badge size="sm">Primary</Badge>}
                         {isAuthIdentity && (
                           <CustomTooltip content="You are currently signed in with this phone number.">
                             <span>
-                              <Badge variant="warning" className="cursor-help">Current Session</Badge>
+                              <Badge variant="warning" size="sm" className="cursor-help">Current Session</Badge>
                             </span>
                           </CustomTooltip>
                         )}
-                        {!phoneItem.is_verified && <Badge variant="warning">Unverified</Badge>}
+                        {!phoneItem.is_verified && <Badge variant="warning" size="sm">Unverified</Badge>}
                       </div>
 
                       {/* Right: actions */}
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {!phoneItem.is_primary && (
                           <Button
                             variant="outline"
                             size="xs"
                             onClick={() => canSetPrimary && handleSetPrimaryPhone(phoneItem.id)}
                             disabled={!canSetPrimary}
-                            className="border-white/20 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
                           >
-                            Set as Primary
+                            Set primary
                           </Button>
                         )}
                         
                         {!phoneItem.is_verified && (
                           <Button
-                            variant="outline"
+                            variant="warning"
                             size="xs"
                             onClick={async () => {
                               const res = await apiFetch(`/api/users/me/phones/${encodeURIComponent(phoneItem.id)}/resend`, {
@@ -829,7 +835,6 @@ function SecurityTab({
                                 devCode: typeof data.dev_sms_code === "string" ? data.dev_sms_code : undefined,
                               });
                             }}
-                            className="border-yellow-500/30 text-yellow-500/80 hover:bg-yellow-500/10 hover:text-yellow-400 hover:border-yellow-500/50"
                           >
                             Verify
                           </Button>
@@ -840,7 +845,6 @@ function SecurityTab({
                             variant="ghost"
                             size="xs"
                             onClick={() => { setEditingPhoneId(phoneItem.id); setEditPhoneValue(formatPhone(phoneItem.phone)); }}
-                            className="text-white/40 hover:text-white hover:bg-white/10"
                           >
                             Edit
                           </Button>
@@ -853,7 +857,6 @@ function SecurityTab({
                                 variant="ghost"
                                 size="xs"
                                 disabled
-                                className="text-white/40 disabled:opacity-30 disabled:cursor-not-allowed"
                               >
                                 Remove
                               </Button>
@@ -861,10 +864,9 @@ function SecurityTab({
                           </CustomTooltip>
                         ) : (
                           <Button
-                            variant="ghost"
+                            variant="ghost-danger"
                             size="xs"
                             onClick={() => handleRemovePhone(phoneItem.id)}
-                            className="text-white/40 hover:text-red-400 hover:bg-red-900/20"
                           >
                             Remove
                           </Button>
@@ -879,28 +881,29 @@ function SecurityTab({
 
           {/* Add Phone inline form */}
           {showAddPhone ? (
-            <div className="border border-white/10 rounded-lg p-4 space-y-3 bg-white/5">
+            <div className="border border-white/[0.08] rounded-lg p-3.5 space-y-3 bg-white/[0.025]">
               <FormField
                 label="New Phone Number"
-                type="tel" prefixText="+1"
+                type="tel"
+                prefixText="+1"
                 value={newPhone}
                 onChange={(e) => setNewPhone(formatPhone(e.target.value))}
                 error={newPhone && !isValidPhone(newPhone) ? "Please enter a valid 10-digit phone number." : undefined}
-                className="bg-white/5 border-white/10 text-white"
               />
               {addPhoneError && <Alert variant="destructive">{addPhoneError}</Alert>}
               <div className="flex gap-2">
                 <Button
+                  size="sm"
+                  loading={addPhoneLoading}
                   onClick={handleAddPhone}
                   disabled={addPhoneLoading || !newPhone || !isValidPhone(newPhone)}
-                  className="text-sm"
                 >
-                  {addPhoneLoading ? "Sending..." : "Send Verification"}
+                  {addPhoneLoading ? "Sending..." : "Send verification"}
                 </Button>
                 <Button
                   variant="ghost"
+                  size="sm"
                   onClick={() => { setShowAddPhone(false); setNewPhone(""); }}
-                  className="text-white/50 hover:text-white text-sm"
                 >
                   Cancel
                 </Button>
@@ -908,55 +911,59 @@ function SecurityTab({
             </div>
           ) : (
             phones.length >= 2 ? (
-              <p className="text-xs text-white/50 italic">Maximum of 2 phone numbers allowed per account.</p>
+              <p className="text-xs text-zinc-500 italic">Maximum of 2 phone numbers allowed per account.</p>
             ) : (
               <Button
                 variant="outline"
+                size="sm"
                 onClick={() => setShowAddPhone(true)}
-                className="border-white/20 hover:bg-white/10 text-sm"
               >
-                + Add Phone
+                + Add phone
               </Button>
             )
           )}
         </div>
 
         {/* ── Linked Accounts ── */}
-        <div className="space-y-4">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80 border-b border-white/10 pb-2">Linked Accounts</h3>
-          <p className="text-xs text-white/50 leading-relaxed max-w-2xl">
-            Connect any number of social and email providers for quick sign-in and future sharing integrations. Your primary email and phone keep your account accessible, so linked providers can always be disconnected.
-            <strong className="text-white/70 block mt-1">
-              Note: Each external account can only be linked to one Limitless Hoops account at a time. When connecting an account that has an email or phone you haven&apos;t saved yet, we will ask if you want to add it as a secondary contact.
-            </strong>
-          </p>
+        <div className="space-y-3">
+          <div className="border-b border-white/[0.08] pb-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">Linked Accounts</h3>
+            <p className="text-xs text-zinc-500 leading-relaxed max-w-2xl mt-0.5">
+              Connect any number of social and email providers for quick sign-in and future sharing integrations. Your primary email and phone keep your account accessible, so linked providers can always be disconnected.
+              <strong className="text-zinc-300 block mt-1 font-medium">
+                Note: Each external account can only be linked to one Limitless Hoops account at a time. When connecting an account that has an email or phone you haven&apos;t saved yet, we will ask if you want to add it as a secondary contact.
+              </strong>
+            </p>
+          </div>
 
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2">
             {PROVIDER_LIST.map(({ id: provider, label: defaultLabel }) => {
               const info = providerCatalog.find((p) => p.id === provider);
               const providerName = info?.label ?? defaultLabel;
               const isConfigured = info?.enabled ?? false;
               const providerConns = connections.filter((c) => c.provider === provider);
               const hasPrimaryEmail = emails.some((e) => e.is_primary);
+              const hasVerifiedPrimaryPhone = phones.some((p) => p.is_primary && p.is_verified);
               const activeLoginConns = connections.filter((c) => c.status === "active" && c.can_login).length;
 
               if (providerConns.length === 0) {
                 return (
                   <ListCard key={provider}>
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-3">
                       <ProviderIconBadge provider={provider} />
                       <div>
-                        <p className="font-semibold text-white">{providerName}</p>
-                        <p className="text-xs text-white/30">
-                          {isConfigured ? "Not Connected" : "Not Configured on Server"}
+                        <p className="text-sm font-semibold text-zinc-100">{providerName}</p>
+                        <p className="text-xs text-zinc-500">
+                          {isConfigured ? "Not connected" : "Not configured on server"}
                         </p>
                       </div>
                     </div>
                     <Button
                       variant="outline"
+                      size="sm"
+                      loading={connectingProvider === provider}
                       disabled={!isConfigured || connectingProvider === provider}
                       onClick={() => handleConnectProvider(provider, ["sign_in"])}
-                      className="border-white/20 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       {connectingProvider === provider
                         ? "Redirecting..."
@@ -976,7 +983,7 @@ function SecurityTab({
                 ]
                   .filter(Boolean)
                   .join(" • ");
-                const disconnectDisabled = !hasPrimaryEmail && activeLoginConns <= 1;
+                const disconnectDisabled = !hasPrimaryEmail && !(phoneLoginEnabled && hasVerifiedPrimaryPhone) && activeLoginConns <= 1;
                 const unsavedEmail =
                   conn.email && !emails.some((e) => e.email.toLowerCase() === conn.email!.toLowerCase())
                     ? conn.email
@@ -987,23 +994,23 @@ function SecurityTab({
                     : undefined;
 
                 return (
-                  <ListCard key={conn.id} className="flex-col sm:flex-row sm:items-center gap-4">
-                    <div className="flex items-center gap-4">
+                  <ListCard key={conn.id} className="gap-3">
+                    <div className="flex items-center gap-3">
                       <ProviderIconBadge provider={provider} />
                       <div>
-                        <p className="font-semibold text-white">{providerName}</p>
+                        <p className="text-sm font-semibold text-zinc-100">{providerName}</p>
                         <div className="flex flex-col mt-1 gap-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge variant={conn.status === "active" ? "success" : "warning"} size="sm" dot className="w-fit">
-                              {conn.status === "active" ? "Connected" : "Needs Re-auth"}
+                            <Badge variant={conn.status === "active" ? "success" : "warning"} size="xs" dot className="w-fit">
+                              {conn.status === "active" ? "Connected" : "Needs re-auth"}
                             </Badge>
                             {conn.capabilities.map((cap) => (
-                              <Badge key={cap} size="sm" variant="default">
+                              <Badge key={cap} size="xs" variant="secondary">
                                 {CAPABILITY_LABELS[cap] ?? cap}
                               </Badge>
                             ))}
                           </div>
-                          {detail && <p className="text-[11px] text-white/50">{detail}</p>}
+                          {detail && <p className="text-[11px] text-zinc-400">{detail}</p>}
                         </div>
                       </div>
                     </div>
@@ -1012,7 +1019,7 @@ function SecurityTab({
                       {(unsavedEmail || unsavedPhone) && (
                         <Button
                           variant="outline"
-                          size="sm"
+                          size="xs"
                           onClick={() =>
                             setPendingLinkResult({
                               connection: conn,
@@ -1021,18 +1028,16 @@ function SecurityTab({
                               suggested_phone: unsavedPhone,
                             })
                           }
-                          className="border-white/20 hover:bg-white/10"
                         >
-                          Add Secondary Contact
+                          Add secondary contact
                         </Button>
                       )}
                       {isConfigured && conn.status !== "active" && (
                         <Button
                           variant="outline"
-                          size="sm"
+                          size="xs"
                           disabled={connectingProvider === provider}
                           onClick={() => handleConnectProvider(provider, ["sign_in"])}
-                          className="border-white/20 hover:bg-white/10"
                         >
                           Reconnect
                         </Button>
@@ -1045,8 +1050,8 @@ function SecurityTab({
                           <span>
                             <Button
                               variant="outline"
+                              size="xs"
                               disabled
-                              className="border-white/20 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               Disconnect
                             </Button>
@@ -1055,11 +1060,12 @@ function SecurityTab({
                       ) : (
                         <Button
                           variant="outline"
+                          size="xs"
                           onClick={() => {
                             setDisconnectTarget({ id: conn.id, provider, label });
                             setIsDisconnectOpen(true);
                           }}
-                          className="border-white/20 hover:bg-red-900/30 hover:text-red-400 hover:border-red-900/50"
+                          className="hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
                         >
                           Disconnect
                         </Button>
@@ -1183,19 +1189,22 @@ function NotificationsTab() {
   const otherGuardians: { id: string; first_name?: string; last_name?: string }[] = [];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Section 1 — My Notification Preferences */}
       <Card variant="glass">
-        <CardContent className="p-6 sm:p-8 space-y-6">
+        <CardContent className="p-5 space-y-4">
           <div>
-            <h2 className="text-xl font-bold text-white mb-1">My Notification Preferences</h2>
-            <p className="text-sm text-white/50">
+            <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">My Notification Preferences</h2>
+            <p className="text-xs sm:text-sm text-zinc-400">
               Choose which notifications each of your contacts receives.
             </p>
           </div>
 
           {notifLoading ? (
-            <p className="text-sm text-white/40">Loading preferences...</p>
+            <div className="space-y-2">
+              <Skeleton className="h-10" />
+              <Skeleton className="h-10" />
+            </div>
           ) : contactIds.length === 0 ? (
             <EmptyState
               compact
@@ -1205,10 +1214,10 @@ function NotificationsTab() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-white/10">
-                    <th className="text-left text-white/60 font-medium pb-3 pr-4 w-1/3">Contact</th>
+                  <tr className="border-b border-white/[0.08]">
+                    <th className="text-left text-xs text-zinc-400 font-medium pb-2.5 pr-4 w-1/3">Contact</th>
                     {NOTIFICATION_CATEGORIES.map((cat) => (
-                      <th key={cat.key} className="text-center text-white/60 font-medium pb-3 px-2">
+                      <th key={cat.key} className="text-center text-xs text-zinc-400 font-medium pb-2.5 px-2">
                         {cat.label}
                       </th>
                     ))}
@@ -1222,11 +1231,11 @@ function NotificationsTab() {
                     const isPrimary = sample?.is_primary ?? false;
 
                     return (
-                      <tr key={contactId} className="border-b border-white/5 last:border-0">
-                        <td className="py-4 pr-4">
+                      <tr key={contactId} className="border-b border-white/[0.05] last:border-0">
+                        <td className="py-3 pr-4">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-white font-medium">{contactLabel}</span>
-                            {isPrimary && <Badge size="sm">PRIMARY</Badge>}
+                            <span className="text-sm text-zinc-100 font-medium">{contactLabel}</span>
+                            {isPrimary && <Badge size="xs">Primary</Badge>}
                           </div>
                         </td>
                         {NOTIFICATION_CATEGORIES.map((cat) => {
@@ -1234,23 +1243,31 @@ function NotificationsTab() {
                           const isSecurityPrimary = cat.key === "security" && isPrimary;
 
                           return (
-                            <td key={cat.key} className="py-4 px-2 text-center">
+                            <td key={cat.key} className="py-3 px-2 text-center">
                               {isSecurityPrimary ? (
                                 <CustomTooltip content="Cannot disable security notifications on your primary contact." align="right">
-                                  <span className="text-lg cursor-help">
-                                    
+                                  <span
+                                    tabIndex={0}
+                                    aria-label="Security notifications locked on primary contact"
+                                    className="inline-flex items-center justify-center rounded p-1 text-zinc-400 cursor-help"
+                                  >
+                                    <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                                      <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+                                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                                    </svg>
                                   </span>
                                 </CustomTooltip>
                               ) : pref ? (
                                 <div className="inline-flex items-center justify-center">
-                                  <Checkbox
+                                  <Switch
+                                    size="sm"
                                     checked={pref.enabled}
                                     onChange={() => handleToggle(pref)}
                                     aria-label={`${cat.label} notifications for ${contactLabel}`}
                                   />
                                 </div>
                               ) : (
-                                <span className="text-white/20">—</span>
+                                <span className="text-zinc-600">—</span>
                               )}
                             </td>
                           );
@@ -1267,10 +1284,10 @@ function NotificationsTab() {
 
       {/* Section 2 — Household Contacts */}
       <Card variant="glass">
-        <CardContent className="p-6 sm:p-8 space-y-6">
+        <CardContent className="p-5 space-y-4">
           <div>
-            <h2 className="text-xl font-bold text-white mb-1">Household Contacts</h2>
-            <p className="text-sm text-white/50">
+            <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Household Contacts</h2>
+            <p className="text-xs sm:text-sm text-zinc-400">
               Other guardians manage their own notification preferences independently.
             </p>
           </div>
@@ -1278,14 +1295,14 @@ function NotificationsTab() {
           {otherGuardians.length === 0 ? (
             <EmptyState compact description="No other guardians in this household." />
           ) : (
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-2">
               {otherGuardians.map((user) => (
                 <ListCard key={user.id}>
                   <div>
-                    <p className="font-semibold text-white">
+                    <p className="text-sm font-semibold text-zinc-100">
                       {user.first_name} {user.last_name}
                     </p>
-                    <p className="text-xs text-white/40 mt-0.5">
+                    <p className="text-xs text-zinc-500 mt-0.5">
                       Manages their own notification preferences.
                     </p>
                   </div>
@@ -1314,20 +1331,25 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
   };
 
   if (loading) {
-    return <div className="text-white">Loading household data...</div>;
+    return (
+      <div className="space-y-5">
+        <Skeleton variant="card" className="h-36" />
+        <Skeleton variant="card" className="h-36" />
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Primary Account & Notification Contacts */}
       <Card variant="glass">
-        <CardContent className="p-6 sm:p-8 space-y-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
-              <h2 className="text-xl font-bold text-white mb-1">Notification Contacts</h2>
-              <p className="text-sm text-white/50">Manage who receives updates for your dependents.</p>
+              <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Notification Contacts</h2>
+              <p className="text-xs sm:text-sm text-zinc-400">Manage who receives updates for your dependents.</p>
             </div>
-            <Button variant="outline" onClick={() => setIsAddGuardianOpen(true)} className="border-white/20 hover:bg-white/10">+ Add Contact</Button>
+            <Button variant="outline" size="sm" onClick={() => setIsAddGuardianOpen(true)}>+ Add contact</Button>
           </div>
 
           {/* Primary Owner Card */}
@@ -1335,16 +1357,16 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
             <ListCard>
               <div>
                 <div className="flex items-center gap-2">
-                  <p className="font-semibold text-white">{household.owner.first_name} {household.owner.last_name}</p>
-                  <Badge size="sm">ACCOUNT OWNER</Badge>
+                  <p className="text-sm font-semibold text-zinc-100">{household.owner.first_name} {household.owner.last_name}</p>
+                  <Badge size="xs">Account owner</Badge>
                 </div>
-                <p className="text-xs text-white/50 mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   {household.owner.emails?.find((e) => e.is_primary)?.email || household.owner.emails?.[0]?.email} &bull; {formatPhone(household.owner.phones?.find((p) => p.is_primary)?.phone || household.owner.phones?.[0]?.phone || "")}
                 </p>
               </div>
               <CustomTooltip content="You are the primary account owner." align="right">
                 <span>
-                  <Button variant="ghost" size="xs" disabled className="text-white/40 disabled:opacity-30 disabled:cursor-not-allowed">Remove</Button>
+                  <Button variant="ghost" size="xs" disabled>Remove</Button>
                 </span>
               </CustomTooltip>
             </ListCard>
@@ -1355,15 +1377,15 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
             <ListCard key={contact.id}>
               <div>
                 <div className="flex items-center gap-2">
-                  <p className="font-semibold text-white">{contact.first_name} {contact.last_name}</p>
-                  <Badge variant="secondary" size="sm">{contact.relationship}</Badge>
+                  <p className="text-sm font-semibold text-zinc-100">{contact.first_name} {contact.last_name}</p>
+                  <Badge variant="secondary" size="xs">{contact.relationship}</Badge>
                 </div>
-                <p className="text-xs text-white/50 mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   {contact.email} &bull; {formatPhone(contact.phone || "")}
                 </p>
-                <p className="text-xs text-emerald-400 mt-1">Receives updates for {contact.playerName}</p>
+                <p className="text-xs text-emerald-400 mt-0.5">Receives updates for {contact.playerName}</p>
               </div>
-              <Button variant="ghost" size="xs" onClick={() => setGuardianToRemove(contact)} className="text-white/40 hover:text-red-400 hover:bg-red-900/20">Remove</Button>
+              <Button variant="ghost-danger" size="xs" onClick={() => setGuardianToRemove(contact)}>Remove</Button>
             </ListCard>
           ))}
         </CardContent>
@@ -1371,22 +1393,22 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
 
       {/* Dependents */}
       <Card variant="glass">
-        <CardContent className="p-6 sm:p-8 space-y-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
-              <h2 className="text-xl font-bold text-white mb-1">Dependents</h2>
-              <p className="text-sm text-white/50">Manage the players in your household.</p>
+              <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Dependents</h2>
+              <p className="text-xs sm:text-sm text-zinc-400">Manage the players in your household.</p>
             </div>
-            <Button onClick={() => setIsAddPlayerOpen(true)}>+ Add Player</Button>
+            <Button size="sm" onClick={() => setIsAddPlayerOpen(true)}>+ Add player</Button>
           </div>
 
           {household?.players?.map((dep) => (
             <ListCard key={dep.id}>
               <div>
-                <p className="font-semibold text-white">{dep.first_name} {dep.last_name}</p>
-                <p className="text-xs text-white/50">Graduation Year {dep.graduation_year}</p>
+                <p className="text-sm font-semibold text-zinc-100">{dep.first_name} {dep.last_name}</p>
+                <p className="text-xs text-zinc-400">Graduation Year {dep.graduation_year}</p>
               </div>
-              <Button variant="ghost" onClick={() => setPlayerToRemove(dep.first_name)} className="text-white/40 hover:text-red-400 hover:bg-red-900/20">Remove</Button>
+              <Button variant="ghost-danger" size="xs" onClick={() => setPlayerToRemove(dep.first_name)}>Remove</Button>
             </ListCard>
           ))}
           {(!household?.players || household.players.length === 0) && (
@@ -1446,10 +1468,10 @@ function BillingTab({ household }: { household: Household | null }) {
 
   return (
     <Card variant="glass">
-      <CardContent className="p-6 sm:p-8 space-y-6">
+      <CardContent className="p-5 space-y-5">
         <div>
-          <h2 className="text-xl font-bold text-white mb-1">Subscription & Billing</h2>
-          <p className="text-sm text-white/50">Manage your membership plan and payment methods.</p>
+          <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Subscription &amp; Billing</h2>
+          <p className="text-xs sm:text-sm text-zinc-400">Manage your membership plan and payment methods.</p>
         </div>
 
         {billingError && (
@@ -1458,26 +1480,28 @@ function BillingTab({ household }: { household: Household | null }) {
           </Alert>
         )}
 
-        <div className="bg-linear-to-r from-primary/20 to-transparent border border-primary/30 rounded-lg p-6">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+        <Card variant="highlight" padding="default">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
             <div>
-              <h3 className="text-sm font-bold uppercase tracking-widest text-primary mb-1">Current Plan</h3>
-              <p className="text-2xl font-extrabold text-white">Player Roster Spot (Early Pricing)</p>
-              <p className="text-sm text-white/60 mt-1">$100.00 / week (15 Installments) &bull; Next payment Oct 1, 2026</p>
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-primary mb-1">Current Plan</h3>
+              <p className="text-base sm:text-lg font-display font-bold text-white">Player Roster Spot (Early Pricing)</p>
+              <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">$100.00 / week (15 Installments) &bull; Next payment Oct 1, 2026</p>
             </div>
-            <Button 
-              variant="outline" 
-              onClick={() => handleCheckout("player_early_installments")} 
+            <Button
+              variant="outline"
+              size="sm"
+              loading={loading}
+              onClick={() => handleCheckout("player_early_installments")}
               disabled={loading}
-              className="w-full md:w-auto border-white/20 hover:bg-white/10"
+              className="w-full md:w-auto"
             >
-              {loading ? "Redirecting..." : "Manage Plan"}
+              {loading ? "Redirecting..." : "Manage plan"}
             </Button>
           </div>
-        </div>
+        </Card>
 
-        <div className="pt-4 border-t border-white/10 flex justify-end">
-          <Button variant="ghost" onClick={() => handleCheckout("volunteer_200_upfront")} className="text-white/40 hover:text-white hover:bg-white/5">Pay $200 Deposit</Button>
+        <div className="pt-3 border-t border-white/[0.08] flex justify-end">
+          <Button variant="ghost" size="sm" onClick={() => handleCheckout("volunteer_200_upfront")}>Pay $200 deposit</Button>
         </div>
       </CardContent>
 
@@ -1497,20 +1521,20 @@ function AdvancedTab() {
 
   return (
     <Card variant="danger">
-      <CardContent className="p-6 sm:p-8 space-y-6">
+      <CardContent className="p-5 space-y-4">
         <div>
-          <h2 className="text-xl font-bold text-red-500 mb-1">Danger Zone</h2>
-          <p className="text-sm text-white/50">Irreversible and destructive actions.</p>
+          <h2 className="text-base sm:text-lg font-semibold text-red-400 mb-0.5">Danger Zone</h2>
+          <p className="text-xs sm:text-sm text-zinc-400">Irreversible and destructive actions.</p>
         </div>
 
-        <div className="border border-red-900/50 bg-red-950/20 rounded-lg p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="border border-red-500/25 bg-red-950/20 rounded-lg p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <h3 className="font-semibold text-white">Delete Account</h3>
-            <p className="text-xs text-white/50 mt-1 max-w-md">
+            <h3 className="text-sm font-semibold text-zinc-100">Delete Account</h3>
+            <p className="text-xs text-zinc-400 mt-0.5 max-w-md">
               This action will permanently delete your account and archive all dependent data. You will immediately lose access to the platform.
             </p>
           </div>
-          <Button variant="destructive" onClick={() => setIsDeleteOpen(true)} className="whitespace-nowrap shrink-0">Delete Account</Button>
+          <Button variant="destructive" size="sm" onClick={() => setIsDeleteOpen(true)} className="shrink-0">Delete account</Button>
         </div>
       </CardContent>
 
@@ -1572,18 +1596,19 @@ export default function AccountPage() {
           {globalLinkError}
         </Alert>
       )}
-      <div className="flex flex-col lg:flex-row gap-8 pb-12">
+      <div className="flex flex-col lg:flex-row gap-6 pb-8">
 
         {/* Sidebar Nav */}
-        <aside className="w-full lg:w-64 shrink-0">
-          <div className="sticky top-24">
-            <h1 className="text-2xl font-bold tracking-tight text-white uppercase mb-6 hidden lg:block">Account Settings</h1>
+        <aside className="w-full lg:w-56 shrink-0">
+          <div className="sticky top-20">
+            <h1 className="text-lg font-display font-bold tracking-tight text-white mb-3 hidden lg:block">Account Settings</h1>
 
             <Tabs
               items={TABS}
               activeTab={activeTab}
               onTabChange={setActiveTab}
               orientation="responsive"
+              variant="sidebar"
               ariaLabel="Account Settings"
             />
           </div>
@@ -1591,9 +1616,9 @@ export default function AccountPage() {
 
         {/* Main Content Area */}
         <div className="flex-1 min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-white uppercase mb-6 lg:hidden">Account Settings</h1>
+          <h1 className="text-lg font-display font-bold tracking-tight text-white mb-4 lg:hidden">Account Settings</h1>
 
-          <div key={activeTab} className="animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <div key={activeTab} className="lh-enter-up">
             {activeTab === "personal"       && <PersonalInfoTab household={household} />}
             {activeTab === "security"       && <SecurityTab linkCode={linkCode} onClearLinkCode={clearLinkCode} />}
             {activeTab === "household"      && <HouseholdTab household={household} fetchHousehold={fetchHousehold} loading={loading} />}

@@ -64,17 +64,17 @@ export function AddPlayerModal({ isOpen, onClose, householdId }: AddPlayerModalP
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title="Add Player" description="Add a dependent to your household to register them for events.">
-      <div className="mt-6 space-y-4">
-        <div className="grid grid-cols-2 gap-4">
+      <div className="space-y-3.5">
+        <div className="grid grid-cols-2 gap-3">
           <FormField label="First Name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
           <FormField label="Last Name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
         </div>
         <FormField label="Date of Birth" type="date" value={dob} max={getDateOfBirthMax(0)} onChange={(e) => setDob(e.target.value)} />
         <FormField label="Email Address (Optional)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} hint="If provided, player will receive their own notifications." />
         <FormField label="Phone Number (Optional)" type="tel" prefixText="+1" value={phone} onChange={(e) => setPhone(formatPhone(e.target.value))} />
-        <div className="mt-8 flex justify-end gap-3">
-          <Button variant="ghost" onClick={onClose} disabled={isSubmitting} className="text-white hover:bg-white/10">Cancel</Button>
-          <Button onClick={handleSave} disabled={isSubmitting}>{isSubmitting ? "Adding..." : "Add Player"}</Button>
+        <div className="pt-2 flex justify-end gap-2.5">
+          <Button variant="ghost" onClick={onClose} disabled={isSubmitting}>Cancel</Button>
+          <Button loading={isSubmitting} onClick={handleSave} disabled={isSubmitting}>{isSubmitting ? "Adding..." : "Add player"}</Button>
         </div>
       </div>
     </Dialog>
@@ -94,10 +94,10 @@ export function RemovePlayerModal({ isOpen, onClose, playerName }: RemovePlayerM
   };
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} title="Remove Player" description={`Are you sure you want to remove ${playerName} from your household? This may affect their active registrations.`}>
-      <div className="mt-8 flex justify-end gap-3">
-        <Button variant="ghost" onClick={onClose} className="text-white hover:bg-white/10">Cancel</Button>
-        <Button variant="destructive" onClick={handleRemove}>Remove Player</Button>
+    <Dialog isOpen={isOpen} onClose={onClose} variant="danger" title="Remove Player" description={`Are you sure you want to remove ${playerName} from your household? This may affect their active registrations.`}>
+      <div className="pt-2 flex justify-end gap-2.5">
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button variant="destructive" onClick={handleRemove}>Remove player</Button>
       </div>
     </Dialog>
   );

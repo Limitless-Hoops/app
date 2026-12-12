@@ -209,19 +209,19 @@ export default function OnboardingPage() {
 
   return (
     <PageShell maxWidth="md">
-      <div className="mb-10 text-center flex flex-col items-center animate-in fade-in slide-in-from-bottom-4 duration-700">
-        <h1 className="text-3xl font-extrabold uppercase tracking-tight text-white sm:text-4xl">
+      <div className="mb-6 text-center flex flex-col items-center lh-enter-up">
+        <h1 className="text-2xl font-display font-bold tracking-tight text-white">
           Complete Your Profile
         </h1>
-        <p className="mt-3 text-sm text-white/60 sm:text-base font-medium max-w-sm">
+        <p className="mt-1.5 text-sm text-zinc-400 max-w-sm">
           Just a few details before you manage your household and secure a roster spot.
         </p>
       </div>
 
-      <Card variant="glass" className="w-full animate-in fade-in slide-in-from-bottom-6 duration-1000 delay-150 fill-mode-both">
-        <CardContent className="p-6 sm:p-8">
-          <form onSubmit={handleSubmit} noValidate className="space-y-6">
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+      <Card variant="glass" className="w-full lh-enter-up" style={{ animationDelay: "60ms" }}>
+        <CardContent className="p-5 sm:p-6">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FormField
                 label="First Name"
                 name="firstName"
@@ -229,7 +229,6 @@ export default function OnboardingPage() {
                 onChange={handleChange}
                 placeholder="e.g. John"
                 error={errors.firstName}
-                className="h-14 text-base"
               />
               <FormField
                 label="Last Name"
@@ -238,7 +237,6 @@ export default function OnboardingPage() {
                 onChange={handleChange}
                 placeholder="e.g. Doe"
                 error={errors.lastName}
-                className="h-14 text-base"
               />
             </div>
 
@@ -252,25 +250,23 @@ export default function OnboardingPage() {
                 onChange={handleChange}
                 placeholder="parent@example.com"
                 error={errors.email}
-                className="h-14 text-base"
               />
               {(!pulledEmail || emailChangedFromPulled) && (
-                <p className="text-xs text-white/50">
+                <p className="text-xs text-zinc-400">
                   Because you entered a new email address, we will ask you to verify it with a 6-digit code before completing setup.
                 </p>
               )}
               {emailChangedFromPulled && (
-                <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
-                  <Checkbox
-                    checked={keepPulledEmailAsSecondary}
-                    onChange={(e) => setKeepPulledEmailAsSecondary(e.target.checked)}
-                    label={`Add ${pulledEmail} as a secondary contact for notifications`}
-                  />
-                </div>
+                <Checkbox
+                  variant="card"
+                  checked={keepPulledEmailAsSecondary}
+                  onChange={(e) => setKeepPulledEmailAsSecondary(e.target.checked)}
+                  label={`Add ${pulledEmail} as a secondary contact for notifications`}
+                />
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <FormField
                   label="Phone Number"
@@ -282,21 +278,19 @@ export default function OnboardingPage() {
                   onChange={handleChange}
                   placeholder="(555) 000-0000"
                   error={errors.phoneNumber}
-                  className="h-14 text-base"
                 />
                 {(!pulledPhone || phoneChangedFromPulled) && (
-                  <p className="text-xs text-white/50">
+                  <p className="text-xs text-zinc-400">
                     Because this phone number isn&apos;t yet verified, we will verify it before completing setup.
                   </p>
                 )}
                 {phoneChangedFromPulled && (
-                  <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
-                    <Checkbox
-                      checked={keepPulledPhoneAsSecondary}
-                      onChange={(e) => setKeepPulledPhoneAsSecondary(e.target.checked)}
-                      label={`Add ${formatPhone(pulledPhone)} as a secondary contact`}
-                    />
-                  </div>
+                  <Checkbox
+                    variant="card"
+                    checked={keepPulledPhoneAsSecondary}
+                    onChange={(e) => setKeepPulledPhoneAsSecondary(e.target.checked)}
+                    label={`Add ${formatPhone(pulledPhone)} as a secondary contact`}
+                  />
                 )}
               </div>
 
@@ -308,25 +302,24 @@ export default function OnboardingPage() {
                 max={getDateOfBirthMax(18)}
                 onChange={handleChange}
                 error={errors.dob}
-                className="h-14 text-base"
               />
             </div>
 
             {apiError && <Alert variant="destructive">{apiError}</Alert>}
 
-            <div className="pt-4">
-              <Button type="submit" size="lg" disabled={isSubmitting} className="w-full">
-                {isSubmitting ? "Completing Setup..." : "Complete Setup"}
+            <div className="pt-2">
+              <Button type="submit" fullWidth loading={isSubmitting} disabled={isSubmitting}>
+                {isSubmitting ? "Completing setup..." : "Complete setup"}
               </Button>
             </div>
 
-            <div className="text-center pt-2">
+            <div className="text-center pt-1">
               <Button
                 type="button"
                 variant="link"
                 size="xs"
                 onClick={() => signOut().then(() => navigate("/login", { replace: true }))}
-                className="text-white/60 hover:text-white underline"
+                className="text-zinc-400 hover:text-white underline"
               >
                 Sign out and use a different account
               </Button>

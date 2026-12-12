@@ -39,10 +39,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       />
 
       {/* Main Content */}
-      <main className="flex-1 container mx-auto px-4 sm:px-8 py-8 relative">
-        <div className="pointer-events-none absolute top-0 left-1/4 h-125 w-125 rounded-full bg-primary/10 blur-[120px]" />
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-6 relative">
+        <div className="pointer-events-none absolute -top-12 left-1/4 h-72 w-72 rounded-full bg-primary/10 blur-[110px]" />
 
-        <div className="relative z-10 pb-12">{children}</div>
+        <div className="relative z-10 pb-8">{children}</div>
       </main>
 
       <Footer renderLink={renderRouterLink} />

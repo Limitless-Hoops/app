@@ -19,8 +19,8 @@ export function StripeMockModal({ isOpen, onClose, action }: StripeMockModalProp
         ? "This will redirect you to the Stripe Customer Portal or Checkout to upgrade your plan." 
         : "This will redirect you to the Stripe Customer Portal where you can manage or cancel your active subscription."}
     >
-      <div className="mt-8 flex justify-end gap-3">
-        <Button variant="ghost" onClick={onClose} className="text-white hover:bg-white/10">
+      <div className="mt-5 flex justify-end gap-2.5">
+        <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
         <Button onClick={onClose}>

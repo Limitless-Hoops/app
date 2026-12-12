@@ -9,27 +9,33 @@ export default function NotFound() {
       <BrandLogo
         size="md"
         onClick={() => navigate("/")}
-        className="mb-12 opacity-60 hover:opacity-100 transition-opacity duration-500"
+        className="mb-8 opacity-75 hover:opacity-100 transition-opacity duration-200"
       />
 
-      <h1 className="text-5xl font-extrabold uppercase tracking-tight text-white sm:text-7xl drop-shadow-md mb-2 animate-in fade-in slide-in-from-bottom-4 duration-700">
+      <h1 className="text-4xl font-display font-bold uppercase tracking-tight text-white sm:text-5xl mb-2 lh-enter-up">
         Airball!
       </h1>
 
-      <h2 className="text-xl font-bold mb-6 uppercase tracking-widest text-white/80 animate-in fade-in slide-in-from-bottom-6 duration-700 delay-100 fill-mode-both">
+      <h2
+        className="text-sm sm:text-base font-semibold mb-3 uppercase tracking-widest text-zinc-300 lh-enter-up"
+        style={{ animationDelay: "60ms" }}
+      >
         404 - Out of Bounds
       </h2>
 
-      <p className="mb-10 text-sm text-white/60 sm:text-base font-medium max-w-sm leading-relaxed animate-in fade-in slide-in-from-bottom-8 duration-700 delay-200 fill-mode-both">
+      <p
+        className="mb-6 text-sm text-zinc-400 max-w-sm leading-relaxed lh-enter-up"
+        style={{ animationDelay: "120ms" }}
+      >
         Looks like you stepped out of bounds or the page you're looking for got traded. Let's get you back in the game.
       </p>
 
       <Button
-        size="lg"
         onClick={() => navigate("/")}
-        className="w-full sm:w-3/4 animate-in fade-in zoom-in duration-700 delay-300 fill-mode-both"
+        className="w-full sm:w-auto sm:min-w-48 lh-enter-up"
+        style={{ animationDelay: "180ms" }}
       >
-        Return to Court
+        Return to court
       </Button>
     </PageShell>
   );

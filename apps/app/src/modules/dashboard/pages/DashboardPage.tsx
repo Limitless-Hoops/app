@@ -11,30 +11,32 @@ export default function DashboardPage() {
 
   return (
     <DashboardLayout>
-      <div className="flex flex-col gap-8">
-        <div className="flex flex-col gap-2">
-          <h1 className="text-4xl font-extrabold tracking-tight text-white uppercase">Welcome, {userName}</h1>
-          <p className="text-white/60 text-lg">Manage your household and subscription.</p>
+      <div className="flex flex-col gap-6 lh-enter-up">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-white">
+            Welcome, {userName}
+          </h1>
+          <p className="text-sm text-zinc-400">Manage your household and subscription.</p>
         </div>
 
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          <Card variant="interactive" className="flex min-h-48 flex-col justify-between">
-            <CardContent className="flex flex-1 flex-col justify-between p-6">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <Card variant="interactive" className="flex flex-col justify-between">
+            <CardContent className="flex flex-1 flex-col justify-between gap-5 p-5">
               <div>
-                <h2 className="text-lg font-bold uppercase tracking-widest text-white mb-2">
-                  Household & Account
+                <h2 className="text-base font-semibold text-zinc-50 mb-1.5">
+                  Household &amp; Account
                 </h2>
-                <p className="text-sm text-white/50 leading-relaxed mb-6">
+                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
                   View your current subscription plan, manage household members, and update your personal information.
                 </p>
               </div>
 
               <Button
                 variant="outline"
-                className="w-full border-white/20 text-white hover:bg-white/10 font-semibold tracking-wide"
+                fullWidth
                 onClick={() => navigate("/account")}
               >
-                Manage Account
+                Manage account
               </Button>
             </CardContent>
           </Card>

@@ -65,12 +65,29 @@ export interface AuthUserContact {
 export interface AuthUser {
   id: string;
   email: string;
+  phone?: string;
+  auth_method?: string;
   first_name?: string;
   last_name?: string;
   dob?: string;
   emails?: AuthUserContact[];
   phones?: AuthUserContact[];
   connections?: ConnectedAccount[];
+}
+
+export interface AuthConfig {
+  phone_login_enabled: boolean;
+}
+
+export async function fetchAuthConfig(): Promise<AuthConfig> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/config`);
+    if (!res.ok) return { phone_login_enabled: true };
+    const data = await res.json();
+    return { phone_login_enabled: data.phone_login_enabled !== false };
+  } catch {
+    return { phone_login_enabled: true };
+  }
 }
 
 export interface AuthSession {
@@ -150,38 +167,40 @@ export function clearTokens(): void {
 
 // ── Auth endpoints ───────────────────────────────────────────────────────────
 
-// Requests a 6-digit login code. Always succeeds server-side for syntactically
-// valid emails (to avoid leaking which accounts exist); errors here are
-// network/parse failures only.
+// Requests a 6-digit login code for an email address or phone number.
 export async function requestOtp(
-  email: string,
-): Promise<{ ok: boolean; error?: string }> {
+  identifier: string,
+): Promise<{ ok: boolean; channel?: "email" | "sms"; dev_sms_code?: string; error?: string }> {
   try {
     const res = await fetch(`${API_BASE}/api/auth/otp/request`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ identifier }),
     });
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
       return { ok: false, error: data.error || `Request failed (${res.status})` };
     }
-    return { ok: true };
+    return {
+      ok: true,
+      channel: data.channel === "sms" ? "sms" : "email",
+      dev_sms_code: typeof data.dev_sms_code === "string" ? data.dev_sms_code : undefined,
+    };
   } catch {
     return { ok: false, error: "Network error. Please check your connection." };
   }
 }
 
-// Verifies a code and returns the access + refresh tokens and user profile.
+// Verifies an email or SMS OTP code and returns tokens + user profile.
 export async function verifyOtp(
-  email: string,
+  identifier: string,
   code: string,
 ): Promise<{ ok: true; data: VerifyResult } | { ok: false; error: string }> {
   try {
     const res = await fetch(`${API_BASE}/api/auth/otp/verify`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, code }),
+      body: JSON.stringify({ identifier, code }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
