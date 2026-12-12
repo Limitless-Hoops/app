@@ -3,14 +3,18 @@ package handlers
 import (
 	"log"
 	"net/mail"
+	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/limitless-hoops/api/auth"
 	"github.com/limitless-hoops/api/database"
+	"github.com/limitless-hoops/api/middleware"
 	"github.com/limitless-hoops/api/models"
+	"github.com/limitless-hoops/api/sms"
 	"gorm.io/gorm"
 )
 
@@ -21,11 +25,63 @@ const (
 
 var notifCategories = []string{"billing", "events", "announcements", "security"}
 
+func isPhoneLoginEnabled() bool {
+	flag := strings.ToLower(strings.TrimSpace(os.Getenv("PHONE_LOGIN_ENABLED")))
+	switch flag {
+	case "false", "0", "off", "no":
+		return false
+	default:
+		return true
+	}
+}
+
+func isProductionEnv() bool {
+	for _, key := range []string{"APP_ENV", "GO_ENV", "NODE_ENV"} {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv(key)), "production") {
+			return true
+		}
+	}
+	return false
+}
+
+// GetAuthConfig handles GET /api/auth/config (public) so clients know which
+// login identifiers are currently enabled without exposing provider secrets.
+func GetAuthConfig(c *fiber.Ctx) error {
+	return c.JSON(fiber.Map{
+		"phone_login_enabled": isPhoneLoginEnabled(),
+	})
+}
+
 func validEmail(email string) bool {
 	if _, err := mail.ParseAddress(email); err != nil {
 		return false
 	}
 	return strings.Contains(email, "@") && strings.Contains(email, ".")
+}
+
+func validPhoneE164(phone string) bool {
+	if len(phone) < 8 || len(phone) > 16 || phone[0] != '+' {
+		return false
+	}
+	digits := phone[1:]
+	if digits[0] < '1' || digits[0] > '9' {
+		return false
+	}
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func containsLetter(s string) bool {
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeEmail(email string) string {
@@ -56,34 +112,81 @@ func normalizePhone(raw string) string {
 	return trimmed
 }
 
+func resolveAuthIdentifier(raw string) (normalized string, channel string, errStatus int, errMsg string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		if !isPhoneLoginEnabled() {
+			return "", "", fiber.StatusBadRequest, "A valid email address is required"
+		}
+		return "", "", fiber.StatusBadRequest, "Email address or phone number is required"
+	}
+
+	if strings.Contains(trimmed, "@") {
+		email := normalizeEmail(trimmed)
+		if !validEmail(email) {
+			return "", "", fiber.StatusBadRequest, "A valid email address is required"
+		}
+		return email, "email", 0, ""
+	}
+
+	if !isPhoneLoginEnabled() {
+		return "", "", fiber.StatusForbidden, "Phone sign-in is currently disabled. Please use your email address or a connected account."
+	}
+	if containsLetter(trimmed) {
+		return "", "", fiber.StatusBadRequest, "Please enter a valid email address or phone number"
+	}
+	phone := normalizePhone(trimmed)
+	if !validPhoneE164(phone) {
+		return "", "", fiber.StatusBadRequest, "Please enter a valid phone number"
+	}
+	return phone, "sms", 0, ""
+}
+
 // RequestAuthOTP handles POST /api/auth/otp/request.
-// Issues a 6-digit code for the given email and sends it via SMTP.
-// Always returns 200 to avoid leaking which emails are registered.
+// Issues a 6-digit code for the given email or phone number and sends it via
+// SMTP or the configured SMS provider, protected by per-IP and per-identifier rate limits.
 func RequestAuthOTP(c *fiber.Ctx) error {
+	if ok, wait := middleware.OTPRequestIPLimiter.Allow(middleware.ClientIPKey(c)); !ok {
+		return middleware.TooManyRequests(c, wait, "Too many verification code requests from this network. Please wait before trying again.")
+	}
+
 	var req struct {
-		Email string `json:"email"`
+		Identifier string `json:"identifier"`
+		Email      string `json:"email"`
+		Phone      string `json:"phone"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
 
-	email := normalizeEmail(req.Email)
-	if !validEmail(email) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "A valid email address is required"})
+	rawIdentifier := firstNonEmpty(strings.TrimSpace(req.Identifier), firstNonEmpty(strings.TrimSpace(req.Email), strings.TrimSpace(req.Phone)))
+	identifier, channel, errStatus, errMsg := resolveAuthIdentifier(rawIdentifier)
+	if errStatus != 0 {
+		return c.Status(errStatus).JSON(fiber.Map{"error": errMsg})
+	}
+
+	if ok, wait := middleware.OTPRequestIdentifierLimiter.Allow(channel + ":" + identifier); !ok {
+		return middleware.TooManyRequests(c, wait, "Too many verification codes requested recently. Please wait a few minutes and try again.")
+	}
+
+	if channel == "sms" && !sms.IsConfigured() && isProductionEnv() {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "SMS login is temporarily unavailable. Please sign in with your email address or a connected account.",
+		})
 	}
 
 	code := generateOTPCode()
 
-	// Invalidate any prior unconsumed codes for this identifier, then store the new one.
+	// Invalidate any prior unconsumed codes for this identifier+channel, then store the new one.
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("identifier = ? AND consumed = ?", email, false).
+		if err := tx.Where("identifier = ? AND channel = ? AND consumed = ?", identifier, channel, false).
 			Delete(&models.AuthOTP{}).Error; err != nil {
 			return err
 		}
 		otp := models.AuthOTP{
 			ID:         uuid.New().String(),
-			Identifier: email,
-			Channel:    "email",
+			Identifier: identifier,
+			Channel:    channel,
 			Code:       code,
 			ExpiresAt:  time.Now().Add(authOTPExpiry),
 			CreatedAt:  time.Now(),
@@ -94,36 +197,65 @@ func RequestAuthOTP(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not issue code"})
 	}
 
-	// sendEmailOTP logs the code in dev when SMTP_HOST is unset.
-	if err := sendEmailOTP(email, code); err != nil {
-		// Delivery failure shouldn't 500 the request in dev; log and continue.
-		log.Printf("auth: OTP email delivery failed for %s: %v", email, err)
+	if channel == "sms" {
+		if err := sendPhoneOTP(identifier, code); err != nil {
+			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
+				"error": "Could not deliver text message right now. Please try again or sign in with email.",
+			})
+		}
+		resp := fiber.Map{
+			"ok":      true,
+			"channel": "sms",
+			"message": "If that phone number is valid, a code is on its way.",
+		}
+		if isMockSMSPreviewEnabled() {
+			resp["dev_sms_code"] = code
+		}
+		return c.JSON(resp)
 	}
 
-	return c.JSON(fiber.Map{"ok": true, "message": "If that email is valid, a code is on its way."})
+	// sendEmailOTP logs the code in dev when SMTP_HOST is unset.
+	if err := sendEmailOTP(identifier, code); err != nil {
+		// Delivery failure shouldn't 500 the request in dev; log and continue.
+		log.Printf("auth: OTP email delivery failed for %s: %v", identifier, err)
+	}
+
+	return c.JSON(fiber.Map{"ok": true, "channel": "email", "message": "If that email is valid, a code is on its way."})
 }
 
 // VerifyAuthOTP handles POST /api/auth/otp/verify.
-// Checks the code, get-or-creates the user, and returns access + refresh tokens.
+// Checks the code for an email or phone identifier, get-or-creates the user,
+// and returns access + refresh tokens.
 func VerifyAuthOTP(c *fiber.Ctx) error {
+	if ok, wait := middleware.OTPVerifyIPLimiter.Allow(middleware.ClientIPKey(c)); !ok {
+		return middleware.TooManyRequests(c, wait, "Too many verification attempts from this network. Please wait before trying again.")
+	}
+
 	var req struct {
-		Email string `json:"email"`
-		Code  string `json:"code"`
+		Identifier string `json:"identifier"`
+		Email      string `json:"email"`
+		Phone      string `json:"phone"`
+		Code       string `json:"code"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
 
-	email := normalizeEmail(req.Email)
+	rawIdentifier := firstNonEmpty(strings.TrimSpace(req.Identifier), firstNonEmpty(strings.TrimSpace(req.Email), strings.TrimSpace(req.Phone)))
+	identifier, channel, errStatus, errMsg := resolveAuthIdentifier(rawIdentifier)
+	if errStatus != 0 {
+		return c.Status(errStatus).JSON(fiber.Map{"error": errMsg})
+	}
+
 	code := strings.TrimSpace(req.Code)
-	if !validEmail(email) || code == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Email and code are required"})
+	if code == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Verification code is required"})
 	}
 
 	var otp models.AuthOTP
-	if err := database.DB.Where("identifier = ? AND consumed = ?", email, false).
+	if err := database.DB.Where("identifier = ? AND channel = ? AND consumed = ?", identifier, channel, false).
 		Order("created_at DESC").First(&otp).Error; err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "No pending code for this email. Request a new one."})
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "No pending code for this contact. Request a new one."})
 	}
 
 	if time.Now().After(otp.ExpiresAt) {
@@ -143,12 +275,26 @@ func VerifyAuthOTP(c *fiber.Ctx) error {
 	// Code is good — consume it so it can't be replayed.
 	database.DB.Model(&otp).UpdateColumn("consumed", true)
 
-	user, err := getOrCreateUserByEmail(email)
+	var (
+		user       models.User
+		err        error
+		authMethod = "email"
+	)
+	if channel == "sms" {
+		authMethod = "phone"
+		user, err = getOrCreateUserByPhone(identifier)
+	} else {
+		user, err = getOrCreateUserByEmail(identifier)
+	}
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
 	}
 
-	accessToken, err := auth.IssueAccessToken(user.ID, email, "email", "manual")
+	_ = database.DB.Preload("Emails").Preload("Phones").First(&user, "id = ?", user.ID)
+	primaryEmail := primaryEmailForUser(user.ID)
+	primaryPhone := primaryPhoneForUser(user.ID)
+
+	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, primaryEmail, primaryPhone, authMethod, "manual")
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
 	}
@@ -158,7 +304,7 @@ func VerifyAuthOTP(c *fiber.Ctx) error {
 		ID:         uuid.New().String(),
 		UserID:     user.ID,
 		TokenHash:  refreshHash,
-		AuthMethod: "email",
+		AuthMethod: authMethod,
 		Provider:   "manual",
 		ExpiresAt:  time.Now().Add(auth.RefreshTokenTTL()),
 		CreatedAt:  time.Now(),
@@ -175,6 +321,7 @@ func VerifyAuthOTP(c *fiber.Ctx) error {
 		"refresh_token": rawRefresh,
 		"user":          user,
 		"household":     household,
+		"auth_method":   authMethod,
 	})
 }
 
@@ -209,6 +356,7 @@ func RefreshToken(c *fiber.Ctx) error {
 	}
 
 	email := primaryEmailForUser(user.ID)
+	phone := primaryPhoneForUser(user.ID)
 	authMethod := rt.AuthMethod
 	if authMethod == "" {
 		authMethod = "email"
@@ -217,7 +365,7 @@ func RefreshToken(c *fiber.Ctx) error {
 	if provider == "" {
 		provider = "manual"
 	}
-	accessToken, err := auth.IssueAccessToken(user.ID, email, authMethod, provider)
+	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, email, phone, authMethod, provider)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not refresh"})
 	}
@@ -257,6 +405,7 @@ func GetMe(c *fiber.Ctx) error {
 		"user":        user,
 		"household":   loadHouseholdForUser(userID),
 		"connections": loadConnectionsForUser(userID),
+		"auth_method": c.Locals("auth_method"),
 	})
 }
 
@@ -322,6 +471,64 @@ func loadHouseholdForUser(userID string) *models.Household {
 	return nil
 }
 
+// getOrCreateUserByPhone returns the user owning the given primary phone,
+// creating the user + verified primary phone + notification prefs on first login.
+func getOrCreateUserByPhone(phone string) (models.User, error) {
+	var user models.User
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var existing models.UserPhone
+		// Only match a PRIMARY phone on an existing account so a secondary contact
+		// on someone else's account can still be used as a primary login here.
+		if err := tx.Where("phone = ? AND is_primary = ?", phone, true).First(&existing).Error; err == nil {
+			if !existing.IsVerified {
+				if err := tx.Model(&existing).Update("is_verified", true).Error; err != nil {
+					return err
+				}
+			}
+			return tx.First(&user, "id = ?", existing.UserID).Error
+		}
+
+		// New account.
+		user = models.User{
+			ID:        uuid.New().String(),
+			CreatedAt: time.Now(),
+			UpdatedAt: time.Now(),
+		}
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+
+		userPhone := models.UserPhone{
+			ID:         uuid.New().String(),
+			UserID:     user.ID,
+			Phone:      phone,
+			IsPrimary:  true,
+			IsVerified: true, // they just proved ownership via SMS OTP
+			Label:      "Personal",
+			CreatedAt:  time.Now(),
+		}
+		if err := tx.Create(&userPhone).Error; err != nil {
+			return err
+		}
+
+		for _, cat := range notifCategories {
+			pref := models.NotificationPreference{
+				ID:         uuid.New().String(),
+				UserID:     user.ID,
+				TargetType: "phone",
+				TargetID:   userPhone.ID,
+				Category:   cat,
+				Enabled:    true,
+			}
+			if err := tx.Create(&pref).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return user, err
+}
+
 func primaryEmailForUser(userID string) string {
 	var ue models.UserEmail
 	if err := database.DB.Where("user_id = ? AND is_primary = ?", userID, true).First(&ue).Error; err == nil {
@@ -330,6 +537,18 @@ func primaryEmailForUser(userID string) string {
 	var fallback models.UserEmail
 	if err := database.DB.Where("user_id = ?", userID).Order("created_at ASC").First(&fallback).Error; err == nil {
 		return fallback.Email
+	}
+	return ""
+}
+
+func primaryPhoneForUser(userID string) string {
+	var up models.UserPhone
+	if err := database.DB.Where("user_id = ? AND is_primary = ?", userID, true).First(&up).Error; err == nil {
+		return up.Phone
+	}
+	var fallback models.UserPhone
+	if err := database.DB.Where("user_id = ?", userID).Order("created_at ASC").First(&fallback).Error; err == nil {
+		return fallback.Phone
 	}
 	return ""
 }

@@ -9,12 +9,19 @@ import (
 )
 
 func countAlternativeLoginMethods(userID string, excludeConnIDs []string) int64 {
-	// Primary login is email/phone; any account with a primary email on file
-	// can always disconnect third-party providers.
+	// Primary login is email (plus verified primary phone when phone login is
+	// enabled); any account with an active fallback method can disconnect OAuth.
 	var primaryEmails int64
 	database.DB.Model(&models.UserEmail{}).
 		Where("user_id = ? AND is_primary = ?", userID, true).
 		Count(&primaryEmails)
+
+	var primaryPhones int64
+	if isPhoneLoginEnabled() {
+		database.DB.Model(&models.UserPhone{}).
+			Where("user_id = ? AND is_primary = ? AND is_verified = ?", userID, true, true).
+			Count(&primaryPhones)
+	}
 
 	var otherConnections int64
 	q := database.DB.Model(&models.ConnectedAccount{}).
@@ -24,7 +31,7 @@ func countAlternativeLoginMethods(userID string, excludeConnIDs []string) int64 
 	}
 	q.Count(&otherConnections)
 
-	return primaryEmails + otherConnections
+	return primaryEmails + primaryPhones + otherConnections
 }
 
 func revokeAndConvertConnection(c *fiber.Ctx, userID string, conns []models.ConnectedAccount, provider string) error {

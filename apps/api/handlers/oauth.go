@@ -614,7 +614,8 @@ func ExchangeOAuthCode(c *fiber.Ctx) error {
 	}
 
 	email := primaryEmailForUser(user.ID)
-	accessToken, err := auth.IssueAccessToken(user.ID, email, rec.Provider, rec.Provider)
+	phone := primaryPhoneForUser(user.ID)
+	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, email, phone, rec.Provider, rec.Provider)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not issue session"})
 	}
@@ -639,6 +640,7 @@ func ExchangeOAuthCode(c *fiber.Ctx) error {
 		"user":          user,
 		"household":     loadHouseholdForUser(user.ID),
 		"is_new_user":   rec.IsNewUser,
+		"auth_method":   rec.Provider,
 	})
 }
 

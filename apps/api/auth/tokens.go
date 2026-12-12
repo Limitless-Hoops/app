@@ -94,6 +94,7 @@ func loadOrCreateSecret() (string, error) {
 type Claims struct {
 	UserID     string
 	Email      string
+	Phone      string
 	AuthMethod string
 	Provider   string
 }
@@ -103,6 +104,16 @@ func IssueAccessToken(userID, email, authMethod string, provider ...string) (str
 	prov := "manual"
 	if len(provider) > 0 && provider[0] != "" {
 		prov = provider[0]
+	}
+	return IssueAccessTokenForIdentity(userID, email, "", authMethod, prov)
+}
+
+// IssueAccessTokenForIdentity signs a short-lived access token carrying both
+// optional email and optional primary phone claims for the given user.
+func IssueAccessTokenForIdentity(userID, email, phone, authMethod, provider string) (string, error) {
+	prov := provider
+	if prov == "" {
+		prov = "manual"
 	}
 	tok := jwt.New()
 	now := time.Now()
@@ -120,6 +131,11 @@ func IssueAccessToken(userID, email, authMethod string, provider ...string) (str
 	}
 	if err := tok.Set("email", email); err != nil {
 		return "", err
+	}
+	if phone != "" {
+		if err := tok.Set("phone", phone); err != nil {
+			return "", err
+		}
 	}
 	if err := tok.Set("auth_method", authMethod); err != nil {
 		return "", err
@@ -152,14 +168,15 @@ func ParseAccessToken(tokenString string) (*Claims, error) {
 	if sub == "" {
 		return nil, errors.New("auth: token missing subject")
 	}
-	var email, authMethod, prov string
+	var email, phone, authMethod, prov string
 	_ = token.Get("email", &email)
+	_ = token.Get("phone", &phone)
 	_ = token.Get("auth_method", &authMethod)
 	_ = token.Get("provider", &prov)
 	if prov == "" {
 		prov = "manual"
 	}
-	return &Claims{UserID: sub, Email: email, AuthMethod: authMethod, Provider: prov}, nil
+	return &Claims{UserID: sub, Email: email, Phone: phone, AuthMethod: authMethod, Provider: prov}, nil
 }
 
 // GenerateRefreshToken returns a fresh opaque refresh token and its stored

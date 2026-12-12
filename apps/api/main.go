@@ -56,6 +56,7 @@ func main() {
 
 	// Self-hosted auth (public — no token required to log in)
 	authPublic := app.Group("/api/auth")
+	authPublic.Get("/config", handlers.GetAuthConfig)
 	authPublic.Post("/otp/request", handlers.RequestAuthOTP)
 	authPublic.Post("/otp/verify", handlers.VerifyAuthOTP)
 	authPublic.Post("/refresh", handlers.RefreshToken)

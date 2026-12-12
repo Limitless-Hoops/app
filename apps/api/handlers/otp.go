@@ -1,12 +1,11 @@
 package handlers
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/limitless-hoops/api/database"
 	"github.com/limitless-hoops/api/mail"
 	"github.com/limitless-hoops/api/models"
+	"github.com/limitless-hoops/api/sms"
 )
 
 // Generate a 6-digit code securely
@@ -77,14 +77,12 @@ func sendEmailOTP(email string, code string) error {
 	return nil
 }
 
-func isTwilioConfigured() bool {
-	return strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID")) != "" &&
-		strings.TrimSpace(os.Getenv("TWILIO_AUTH_TOKEN")) != "" &&
-		strings.TrimSpace(os.Getenv("TWILIO_FROM_NUMBER")) != ""
+func isSMSConfigured() bool {
+	return sms.IsConfigured()
 }
 
 func isMockSMSPreviewEnabled() bool {
-	if isTwilioConfigured() {
+	if sms.IsConfigured() {
 		return false
 	}
 	for _, key := range []string{"APP_ENV", "GO_ENV", "NODE_ENV"} {
@@ -103,40 +101,13 @@ func isMockSMSPreviewEnabled() bool {
 	return strings.Contains(pub, "localhost") || strings.Contains(pub, "127.0.0.1")
 }
 
-// Send OTP via Twilio Messages REST API when configured, or free mock logging in dev.
+// sendPhoneOTP dispatches a verification SMS through the configured sms provider
+// (Telnyx, AWS SNS, Twilio, or mock logging in local dev).
 func sendPhoneOTP(phone string, code string) error {
-	if !isTwilioConfigured() {
-		log.Printf("TWILIO not configured. Mocking SMS to %s with code %s\n", phone, code)
-		return nil
-	}
-
-	sid := strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID"))
-	token := strings.TrimSpace(os.Getenv("TWILIO_AUTH_TOKEN"))
-	from := strings.TrimSpace(os.Getenv("TWILIO_FROM_NUMBER"))
-
-	endpoint := fmt.Sprintf("https://api.twilio.com/2010-04-01/Accounts/%s/Messages.json", url.PathEscape(sid))
-	form := url.Values{
-		"To":   {phone},
-		"From": {from},
-		"Body": {fmt.Sprintf("Your Limitless Hoops verification code is: %s. It expires in 10 minutes.", code)},
-	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return err
-	}
-	req.SetBasicAuth(sid, token)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
+	body := fmt.Sprintf("Your Limitless Hoops verification code is: %s. It expires in 10 minutes.", code)
+	if err := sms.Send(context.Background(), phone, body); err != nil {
 		log.Printf("Failed to send SMS to %s: %v", phone, err)
 		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		log.Printf("Twilio SMS returned HTTP %d for %s", resp.StatusCode, phone)
-		return fmt.Errorf("twilio returned status %d", resp.StatusCode)
 	}
 	return nil
 }

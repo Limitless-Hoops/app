@@ -31,6 +31,7 @@ func Protected() fiber.Handler {
 
 		c.Locals("user_id", claims.UserID)
 		c.Locals("email", claims.Email)
+		c.Locals("phone", claims.Phone)
 		c.Locals("auth_method", claims.AuthMethod)
 		c.Locals("provider", claims.Provider)
 
