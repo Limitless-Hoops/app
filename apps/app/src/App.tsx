@@ -5,6 +5,7 @@ import { ProtectedRoute, PublicRoute, OnboardingRoute } from "./modules/auth/gua
 import LoginPage from "./modules/auth/pages/LoginPage";
 import VerifyPage from "./modules/auth/pages/VerifyPage";
 import OnboardingPage from "./modules/auth/pages/OnboardingPage";
+import OAuthCallbackPage from "./modules/auth/pages/OAuthCallbackPage";
 import NotFound from "./modules/static/NotFound";
 import TermsOfServicePage from "./modules/static/TermsOfServicePage";
 import PrivacyPolicyPage from "./modules/static/PrivacyPolicyPage";
@@ -35,6 +36,7 @@ function App() {
               <VerifyPage />
             </PublicRoute>
           } />
+          <Route path="/auth/callback" element={<OAuthCallbackPage />} />
           <Route path="/auth/onboarding" element={
             <OnboardingRoute>
               <OnboardingPage />

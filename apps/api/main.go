@@ -60,6 +60,11 @@ func main() {
 	authPublic.Post("/otp/verify", handlers.VerifyAuthOTP)
 	authPublic.Post("/refresh", handlers.RefreshToken)
 	authPublic.Post("/logout", handlers.Logout)
+	authPublic.Get("/oauth/providers", handlers.GetOAuthProviders)
+	authPublic.Get("/oauth/:provider/start", handlers.StartOAuthLogin)
+	authPublic.Get("/oauth/:provider/callback", handlers.OAuthCallback)
+	authPublic.Post("/oauth/:provider/callback", handlers.OAuthCallback)
+	authPublic.Post("/oauth/exchange", handlers.ExchangeOAuthCode)
 
 	// API Routes (Accounts/Households)
 	api := app.Group("/api", middleware.Protected())
@@ -93,7 +98,12 @@ func main() {
 	api.Get("/users/me/notifications", handlers.GetMyNotifications)
 	api.Put("/users/me/notifications/:id", handlers.UpdateNotificationPreference)
 
-	// Provider management
+	// Provider & connected-account management
+	api.Get("/users/me/connections", handlers.GetMyConnections)
+	api.Get("/users/me/connections/link-result", handlers.GetLinkResult)
+	api.Post("/users/me/connections/:provider/start", handlers.StartProviderConnection)
+	api.Post("/users/me/connections/:id/accept-contact", handlers.AcceptConnectionContact)
+	api.Delete("/users/me/connections/:id", handlers.DisconnectConnection)
 	api.Post("/users/me/providers/:provider/disconnect", handlers.DisconnectProvider)
 
 	// Stripe Checkout

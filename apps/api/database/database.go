@@ -54,9 +54,25 @@ func ConnectDB() {
 		&models.StripeEvent{},
 		&models.AuthOTP{},
 		&models.RefreshToken{},
+		&models.ConnectedAccount{},
+		&models.OAuthState{},
+		&models.OAuthExchangeCode{},
 	)
 	if err != nil {
 		log.Fatal("Failed to migrate database. \n", err)
 	}
+
+	// Enforce primary contact uniqueness across accounts while allowing the same
+	// email/phone to appear as a secondary contact on another account.
+	indexStmts := []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_emails_primary_unique ON user_emails (LOWER(email)) WHERE is_primary = true`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_phones_primary_unique ON user_phones (phone) WHERE is_primary = true`,
+	}
+	for _, stmt := range indexStmts {
+		if err := DB.Exec(stmt).Error; err != nil {
+			log.Printf("Warning: failed creating partial index (%s): %v", stmt, err)
+		}
+	}
+
 	log.Println("AutoMigrate completed successfully!")
 }

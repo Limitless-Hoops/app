@@ -1,33 +1,47 @@
 import { useState } from "react";
 import { Alert, Dialog, Button } from "@lh/ui";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, disconnectConnection } from "@/lib/api";
 
 interface DisconnectSocialModalProps {
   isOpen: boolean;
   onClose: () => void;
+  connectionId?: string;
   provider: string; // e.g. 'google'
+  accountLabel?: string;
   onSuccess?: () => void;
 }
 
-export function DisconnectSocialModal({ isOpen, onClose, provider, onSuccess }: DisconnectSocialModalProps) {
+export function DisconnectSocialModal({
+  isOpen,
+  onClose,
+  connectionId,
+  provider,
+  accountLabel,
+  onSuccess,
+}: DisconnectSocialModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
   const handleDisconnect = async () => {
     setIsSubmitting(true);
     setErrorMsg("");
-    
+
     try {
-      // Call our backend to convert the source_provider to 'manual'
-      const res = await apiFetch(`/api/users/me/providers/${provider}/disconnect`, {
-        method: "POST",
-      });
-      
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to sync provider disconnection with server");
+      if (connectionId) {
+        const result = await disconnectConnection(connectionId);
+        if (!result.ok) {
+          throw new Error(result.error || "Failed to disconnect account");
+        }
+      } else {
+        const res = await apiFetch(`/api/users/me/providers/${encodeURIComponent(provider)}/disconnect`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || "Failed to sync provider disconnection with server");
+        }
       }
-      
+
       onSuccess?.();
       onClose();
     } catch (err) {
@@ -37,26 +51,30 @@ export function DisconnectSocialModal({ isOpen, onClose, provider, onSuccess }: 
     }
   };
 
-  const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
+  const providerName = provider ? provider.charAt(0).toUpperCase() + provider.slice(1) : "";
 
   return (
-    <Dialog 
-      isOpen={isOpen} 
+    <Dialog
+      isOpen={isOpen}
       onClose={onClose}
       title={`Disconnect ${providerName}?`}
-      description={`Are you sure you want to unlink your ${providerName} account?`}
+      description={
+        accountLabel
+          ? `Are you sure you want to unlink ${accountLabel} (${providerName})?`
+          : `Are you sure you want to unlink your ${providerName} account?`
+      }
     >
       <div className="mt-4 space-y-4 text-sm text-white/70">
         <p>
-          You will no longer be able to use the 1-click <strong>{providerName}</strong> sign-in method to access your account.
+          You will no longer be able to use this <strong>{providerName}</strong> connection to sign in or use connected features.
         </p>
-        
+
         <Alert variant="warning">
-          <strong>Security Recommendation:</strong> We highly recommend keeping multiple login methods active. Reducing your available sign-in options increases the risk of losing access to your account if you lose access to a primary device or email.
+          <strong>Security Recommendation:</strong> We recommend keeping multiple verified login methods connected so you never lose access to your account.
         </Alert>
 
         <p className="text-xs text-white/50">
-          Note: Disconnecting this provider does not remove the associated email from your Limitless Hoops profile. You can still request a one-time passcode to that email address to sign in.
+          Note: Disconnecting this provider does not delete any email addresses saved on your Limitless Hoops profile.
         </p>
       </div>
 

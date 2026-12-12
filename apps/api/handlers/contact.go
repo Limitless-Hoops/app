@@ -53,6 +53,7 @@ func AddEmail(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
+	req.Email = normalizeEmail(req.Email)
 	if req.Email == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "email is required"})
 	}
@@ -64,7 +65,7 @@ func AddEmail(c *fiber.Ctx) error {
 	}
 
 	var existing models.UserEmail
-	if err := database.DB.Where("email = ? AND user_id = ?", req.Email, userID).First(&existing).Error; err == nil {
+	if err := database.DB.Where("LOWER(email) = ? AND user_id = ?", req.Email, userID).First(&existing).Error; err == nil {
 		if existing.IsVerified {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "This email is already added and verified on your account."})
 		}
@@ -74,7 +75,7 @@ func AddEmail(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate OTP"})
 		}
 		if sendErr := sendEmailOTP(existing.Email, otp.Code); sendErr != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send email. Check API logs or Resend configuration."})
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send email. Check API logs or SMTP configuration."})
 		}
 		return c.Status(fiber.StatusOK).JSON(fiber.Map{
 			"message": "Verification email resent.",
@@ -100,7 +101,7 @@ func AddEmail(c *fiber.Ctx) error {
 		})
 	}
 
-	// Trigger email verification OTP via Resend
+	// Trigger email verification OTP via SMTP
 	otp, err := createOTP(newEmail.ID, "email")
 	if err != nil {
 		database.DB.Delete(&newEmail)
@@ -111,7 +112,7 @@ func AddEmail(c *fiber.Ctx) error {
 		if delErr := database.DB.Delete(&newEmail).Error; delErr != nil {
 			log.Printf("Failed to rollback unverified email %s: %v", newEmail.ID, delErr)
 		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send email. Check API logs or Resend configuration."})
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send email. Check API logs or SMTP configuration."})
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
@@ -170,6 +171,15 @@ func SetPrimaryEmail(c *fiber.Ctx) error {
 		var target models.UserEmail
 		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Email record not found")
+		}
+		if !target.IsVerified {
+			return fiber.NewError(fiber.StatusBadRequest, "Verify this email address before making it primary")
+		}
+
+		// Primary emails are globally unique across accounts so login always resolves unambiguously.
+		var conflicting models.UserEmail
+		if err := tx.Where("LOWER(email) = ? AND is_primary = ? AND user_id != ?", normalizeEmail(target.Email), true, userID).First(&conflicting).Error; err == nil {
+			return fiber.NewError(fiber.StatusConflict, "This email is already the primary email on another account")
 		}
 
 		// Demote all other emails for this user
@@ -343,6 +353,12 @@ func SetPrimaryPhone(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusNotFound, "Phone record not found")
 		}
 
+		// Primary phones are globally unique across accounts.
+		var conflicting models.UserPhone
+		if err := tx.Where("phone = ? AND is_primary = ? AND user_id != ?", target.Phone, true, userID).First(&conflicting).Error; err == nil {
+			return fiber.NewError(fiber.StatusConflict, "This phone number is already the primary phone on another account")
+		}
+
 		// Demote all other phones for this user
 		if err := tx.Model(&models.UserPhone{}).
 			Where("user_id = ? AND id != ?", userID, id).
@@ -408,13 +424,13 @@ func ResendEmailVerification(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Email not found"})
 	}
 
-	// Trigger Resend OTP
+	// Trigger email verification OTP via SMTP
 	otp, err := createOTP(target.ID, "email")
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate OTP"})
 	}
 	if sendErr := sendEmailOTP(target.Email, otp.Code); sendErr != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send email. Check API logs or Resend configuration."})
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send email. Check API logs or SMTP configuration."})
 	}
 
 	return c.JSON(fiber.Map{"message": "Verification code resent"})
@@ -488,14 +504,22 @@ func UpdateEmail(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Email not found"})
 	}
 
-	if email.Email != req.Value {
-		// Verify if email is already taken
-		var existing models.UserEmail
-		if err := database.DB.First(&existing, "email = ?", req.Value).Error; err == nil && existing.ID != email.ID {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Email is already in use"})
+	nextEmail := normalizeEmail(req.Value)
+	if email.Email != nextEmail {
+		// Prevent duplicates on the same user account.
+		var sameUser models.UserEmail
+		if err := database.DB.First(&sameUser, "LOWER(email) = ? AND user_id = ? AND id != ?", nextEmail, sub, email.ID).Error; err == nil {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "This email is already on your account"})
+		}
+		// Primary emails must remain unique across all accounts; secondary emails may be shared.
+		if email.IsPrimary {
+			var primaryConflict models.UserEmail
+			if err := database.DB.First(&primaryConflict, "LOWER(email) = ? AND is_primary = ? AND user_id != ?", nextEmail, true, sub).Error; err == nil {
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "This email is already the primary email on another account"})
+			}
 		}
 
-		email.Email = req.Value
+		email.Email = nextEmail
 		email.IsVerified = false
 		if err := database.DB.Save(&email).Error; err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update email"})
@@ -529,9 +553,15 @@ func UpdatePhone(c *fiber.Ctx) error {
 	}
 
 	if phone.Phone != normalizedPhone {
-		var existing models.UserPhone
-		if err := database.DB.First(&existing, "phone = ?", normalizedPhone).Error; err == nil && existing.ID != phone.ID {
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Phone is already in use"})
+		var sameUser models.UserPhone
+		if err := database.DB.First(&sameUser, "phone = ? AND user_id = ? AND id != ?", normalizedPhone, sub, phone.ID).Error; err == nil {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "This phone number is already on your account"})
+		}
+		if phone.IsPrimary {
+			var primaryConflict models.UserPhone
+			if err := database.DB.First(&primaryConflict, "phone = ? AND is_primary = ? AND user_id != ?", normalizedPhone, true, sub).Error; err == nil {
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "This phone number is already the primary phone on another account"})
+			}
 		}
 
 		phone.Phone = normalizedPhone

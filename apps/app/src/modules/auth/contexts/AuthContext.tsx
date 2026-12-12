@@ -10,6 +10,7 @@ import type {
   AuthSession,
   AuthUser,
   AuthUserContact,
+  ConnectedAccount,
   Household,
   RawUser,
 } from "@/lib/api";
@@ -17,7 +18,7 @@ import { AuthContext } from "./auth-context";
 
 // Normalizes the raw user object from GET /api/auth/me into the frontend's
 // AuthUser shape (derives a top-level `email` from the primary email row).
-function normalizeUser(raw: RawUser): AuthUser {
+function normalizeUser(raw: RawUser, connections: ConnectedAccount[] = []): AuthUser {
   const emails: AuthUserContact[] = raw?.emails ?? [];
   const phones: AuthUserContact[] = raw?.phones ?? [];
   const primaryEmail =
@@ -30,6 +31,7 @@ function normalizeUser(raw: RawUser): AuthUser {
     dob: raw?.dob,
     emails,
     phones,
+    connections,
   };
 }
 
@@ -83,7 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const next: AuthSession = {
         // getAccessToken() reflects any refresh that apiFetch may have performed
         access_token: getAccessToken() ?? "",
-        user: normalizeUser(data.user),
+        user: normalizeUser(data.user, Array.isArray(data.connections) ? data.connections : []),
       };
       setSession(next);
       setFetchError(null);

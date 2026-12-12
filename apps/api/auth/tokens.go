@@ -58,6 +58,9 @@ func Init() error {
 		return fmt.Errorf("auth: import key: %w", err)
 	}
 	hmacKey = key
+	if err := initTokenCipher(secret); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -92,10 +95,15 @@ type Claims struct {
 	UserID     string
 	Email      string
 	AuthMethod string
+	Provider   string
 }
 
 // IssueAccessToken signs a short-lived access token for the given user.
-func IssueAccessToken(userID, email, authMethod string) (string, error) {
+func IssueAccessToken(userID, email, authMethod string, provider ...string) (string, error) {
+	prov := "manual"
+	if len(provider) > 0 && provider[0] != "" {
+		prov = provider[0]
+	}
 	tok := jwt.New()
 	now := time.Now()
 	if err := tok.Set(jwt.SubjectKey, userID); err != nil {
@@ -114,6 +122,9 @@ func IssueAccessToken(userID, email, authMethod string) (string, error) {
 		return "", err
 	}
 	if err := tok.Set("auth_method", authMethod); err != nil {
+		return "", err
+	}
+	if err := tok.Set("provider", prov); err != nil {
 		return "", err
 	}
 	if err := tok.Set("typ", "access"); err != nil {
@@ -141,10 +152,14 @@ func ParseAccessToken(tokenString string) (*Claims, error) {
 	if sub == "" {
 		return nil, errors.New("auth: token missing subject")
 	}
-	var email, authMethod string
+	var email, authMethod, prov string
 	_ = token.Get("email", &email)
 	_ = token.Get("auth_method", &authMethod)
-	return &Claims{UserID: sub, Email: email, AuthMethod: authMethod}, nil
+	_ = token.Get("provider", &prov)
+	if prov == "" {
+		prov = "manual"
+	}
+	return &Claims{UserID: sub, Email: email, AuthMethod: authMethod, Provider: prov}, nil
 }
 
 // GenerateRefreshToken returns a fresh opaque refresh token and its stored

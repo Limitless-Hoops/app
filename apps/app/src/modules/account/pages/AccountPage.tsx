@@ -12,16 +12,29 @@ import {
   FormField,
   Input,
   ListCard,
-  SocialProviderIcon,
   Tabs,
 } from "@lh/ui";
 import { formatPhone, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/ui/utils";
 import { useSearchParams } from "react-router-dom";
-import { API_BASE } from "@/lib/api";
-import type { Household } from "@/lib/api";
+import {
+  API_BASE,
+  apiFetch,
+  fetchMyConnections,
+  fetchOAuthLinkResult,
+  fetchOAuthProviders,
+  navigateExternal,
+  startProviderConnection,
+  type ConnectedAccount,
+  type Household,
+  type LinkResult,
+  type OAuthProviderId,
+  type OAuthProviderInfo,
+} from "@/lib/api";
 import { useAuth } from "@/modules/auth/contexts/auth-context";
+import { OAuthProviderIcon } from "@/modules/auth/components/OAuthProviderIcon";
 
 import { DisconnectSocialModal } from "@/modules/account/components/modals/DisconnectSocialModal";
+import { SecondaryContactModal } from "@/modules/account/components/modals/SecondaryContactModal";
 import { VerifyContactModal } from "@/modules/account/components/modals/VerifyContactModal";
 import { AddGuardianModal, RemoveGuardianModal } from "@/modules/account/components/modals/GuardianModals";
 import type { GuardianContact } from "@/modules/account/components/modals/GuardianModals";
@@ -59,13 +72,20 @@ interface UserPhone {
   label?: string;
 }
 
-// Linked social identity (placeholder until OAuth lands on the
-// self-hosted stack; the Security tab renders an empty list today).
-interface SocialIdentity {
-  identity_id: string;
-  provider: string;
-  identity_data?: { email?: string; full_name?: string; name?: string };
-}
+const PROVIDER_LIST: Array<{ id: OAuthProviderId; label: string }> = [
+  { id: "facebook", label: "Facebook" },
+  { id: "x", label: "X" },
+  { id: "microsoft", label: "Microsoft" },
+  { id: "apple", label: "Apple" },
+  { id: "google", label: "Google" },
+];
+
+const CAPABILITY_LABELS: Record<string, string> = {
+  sign_in: "Sign-In",
+  email_send: "One-Tap Email",
+  social_post: "Social Share",
+  calendar_sync: "Calendar",
+};
 
 interface NotificationPreference {
   id: string;
@@ -192,8 +212,14 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
 
 // ─── SecurityTab ──────────────────────────────────────────────────────────────
 
-function SecurityTab() {
-  const { session } = useAuth();
+function SecurityTab({
+  linkCode,
+  onClearLinkCode,
+}: {
+  linkCode: string | null;
+  onClearLinkCode: () => void;
+}) {
+  const { session, loadSession } = useAuth();
   // Contact list state
 
   const [emails, setEmails] = useState<UserEmail[]>([]);
@@ -203,6 +229,7 @@ function SecurityTab() {
   const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
   const [editPhoneValue, setEditPhoneValue] = useState("");
   const [contactsLoading, setContactsLoading] = useState(false);
+  const [contactActionError, setContactActionError] = useState("");
 
   // Add-email form state
   const [showAddEmail, setShowAddEmail] = useState(false);
@@ -216,9 +243,19 @@ function SecurityTab() {
   const [addPhoneLoading, setAddPhoneLoading] = useState(false);
   const [addPhoneError, setAddPhoneError] = useState("");
 
+  // Connected accounts & provider metadata
+  const [connections, setConnections] = useState<ConnectedAccount[]>([]);
+  const [providerCatalog, setProviderCatalog] = useState<OAuthProviderInfo[]>([]);
+  const [connectingProvider, setConnectingProvider] = useState<string | null>(null);
+  const [pendingLinkResult, setPendingLinkResult] = useState<LinkResult | null>(null);
+
   // Disconnect modal state
   const [isDisconnectOpen, setIsDisconnectOpen] = useState(false);
-  const [disconnectProvider, setDisconnectProvider] = useState("");
+  const [disconnectTarget, setDisconnectTarget] = useState<{
+    id?: string;
+    provider: string;
+    label?: string;
+  } | null>(null);
 
   // Verify modal state
   const [verifyContact, setVerifyContact] = useState<{ id: string, value: string, type: "emails" | "phones" } | null>(null);
@@ -227,27 +264,24 @@ function SecurityTab() {
     ? { Authorization: `Bearer ${session.access_token}` }
     : {};
 
-
-  // Linked social identities — OAuth isn't available on the self-hosted stack yet
-  const identities: SocialIdentity[] = [];
-
-  // ── Fetch contacts ──
-  const fetchContacts = async () => {
+  // ── Fetch contacts & connected accounts ──
+  const fetchContacts = useCallback(async () => {
     if (!session?.access_token) return;
     try {
-      // 1. Fetch from our API
-      const [emailRes, phoneRes] = await Promise.all([
-        fetch(`${API_BASE}/api/users/me/emails`, { headers: authHeader }),
-        fetch(`${API_BASE}/api/users/me/phones`, { headers: authHeader }),
+      const [emailRes, phoneRes, conns, providers] = await Promise.all([
+        apiFetch("/api/users/me/emails"),
+        apiFetch("/api/users/me/phones"),
+        fetchMyConnections(),
+        fetchOAuthProviders(),
       ]);
       if (emailRes.ok) setEmails(await emailRes.json());
       if (phoneRes.ok) setPhones(await phoneRes.json());
-
-      // Social identities will come from the self-hosted auth provider once OAuth lands.
+      setConnections(conns);
+      if (providers.length > 0) setProviderCatalog(providers);
     } catch (err) {
       console.error("Failed to fetch contacts:", err);
     }
-  };
+  }, [session?.access_token]);
 
   useEffect(() => {
     const init = async () => {
@@ -256,17 +290,38 @@ function SecurityTab() {
       setContactsLoading(false);
     };
     init();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.access_token]);
+  }, [fetchContacts]);
+
+  useEffect(() => {
+    if (!linkCode || !session?.access_token) return;
+    let active = true;
+    fetchOAuthLinkResult(linkCode).then((res) => {
+      if (!active) return;
+      onClearLinkCode();
+      fetchContacts();
+      loadSession();
+      if (res.ok && (res.data.suggested_email || res.data.suggested_phone)) {
+        setPendingLinkResult(res.data);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [linkCode, session?.access_token, onClearLinkCode, fetchContacts, loadSession]);
 
   // ── Email actions ──
   const handleSetPrimaryEmail = async (id: string) => {
+    setContactActionError("");
     const res = await fetch(`${API_BASE}/api/users/me/emails/${id}/set-primary`, {
       method: "PUT",
       headers: authHeader,
     });
     if (res.ok) {
       setEmails((prev) => prev.map((e) => ({ ...e, is_primary: e.id === id })));
+      await loadSession();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setContactActionError(data.error || "Failed to update primary email.");
     }
   };
 
@@ -341,13 +396,29 @@ function SecurityTab() {
 
   // ── Phone actions ──
   const handleSetPrimaryPhone = async (id: string) => {
+    setContactActionError("");
     const res = await fetch(`${API_BASE}/api/users/me/phones/${id}/set-primary`, {
       method: "PUT",
       headers: authHeader,
     });
     if (res.ok) {
       setPhones((prev) => prev.map((p) => ({ ...p, is_primary: p.id === id })));
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setContactActionError(data.error || "Failed to update primary phone.");
     }
+  };
+
+  const handleConnectProvider = async (providerId: string, capabilities: string[] = ["sign_in"]) => {
+    setContactActionError("");
+    setConnectingProvider(providerId);
+    const res = await startProviderConnection(providerId, capabilities);
+    if (!res.ok) {
+      setConnectingProvider(null);
+      setContactActionError(res.error);
+      return;
+    }
+    navigateExternal(res.auth_url);
   };
 
   const handleRemovePhone = async (id: string) => {
@@ -403,6 +474,12 @@ function SecurityTab() {
           <h2 className="text-xl font-bold text-white mb-1">Login & Security</h2>
           <p className="text-sm text-white/50">Manage your email addresses, phone numbers, and connected accounts.</p>
         </div>
+
+        {contactActionError && (
+          <Alert variant="destructive" onDismiss={() => setContactActionError("")}>
+            {contactActionError}
+          </Alert>
+        )}
 
         {/* ── Email Addresses ── */}
         <div className="space-y-4">
@@ -756,96 +833,129 @@ function SecurityTab() {
         <div className="space-y-4">
           <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80 border-b border-white/10 pb-2">Linked Accounts</h3>
           <p className="text-xs text-white/50 leading-relaxed max-w-2xl">
-            You can sign in to your Limitless Hoops account using any linked provider.{" "}
+            Connect any number of social and email providers to sign in passwordlessly and prepare your account for sharing and integrations.
             <strong className="text-white/70 block mt-1">
-              Important: In order to link an external account (like Facebook), it cannot already be associated with another Limitless Hoops account. If it is, you must log into that account and unlink it first.
+              Note: Each external account can only be linked to one Limitless Hoops account at a time. When you connect a new account, we will ask before adding any new email or phone as a secondary contact.
             </strong>
           </p>
 
           <div className="flex flex-col gap-3">
-            {(["google", "facebook"] as const).map((provider) => {
-              const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
-              const providerIdentities = identities.filter((i) => i.provider === provider);
-              
+            {PROVIDER_LIST.map(({ id: provider, label: defaultLabel }) => {
+              const info = providerCatalog.find((p) => p.id === provider);
+              const providerName = info?.label ?? defaultLabel;
+              const isConfigured = info?.enabled ?? false;
+              const availableCaps = info?.available_capabilities ?? ["sign_in"];
+              const providerConns = connections.filter((c) => c.provider === provider);
+              const verifiedEmailCount = emails.filter((e) => e.is_verified).length;
+              const activeLoginConns = connections.filter((c) => c.status === "active" && c.can_login).length;
+
               const ProviderIcon = () => (
-                <div className="bg-white p-1.5 rounded-full flex items-center justify-center w-8 h-8 shrink-0">
-                  <SocialProviderIcon provider={provider} className="h-5 w-5" />
+                <div className="bg-white p-1.5 rounded-full flex items-center justify-center w-8 h-8 shrink-0 text-black">
+                  <OAuthProviderIcon provider={provider} className="h-5 w-5" />
                 </div>
               );
 
-              // If not connected, show the connect row
-              if (providerIdentities.length === 0) {
+              if (providerConns.length === 0) {
                 return (
                   <ListCard key={provider}>
                     <div className="flex items-center gap-4">
                       <ProviderIcon />
                       <div>
                         <p className="font-semibold text-white">{providerName}</p>
-                        <p className="text-xs text-white/30">Not Connected</p>
+                        <p className="text-xs text-white/30">
+                          {isConfigured ? "Not Connected" : "Not Configured on Server"}
+                        </p>
                       </div>
                     </div>
                     <Button
                       variant="outline"
-                      disabled
-                      className="border-white/20 disabled:opacity-40 disabled:cursor-not-allowed"
+                      disabled={!isConfigured || connectingProvider === provider}
+                      onClick={() => handleConnectProvider(provider, ["sign_in"])}
+                      className="border-white/20 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                      Coming Soon
+                      {connectingProvider === provider
+                        ? "Redirecting..."
+                        : isConfigured
+                        ? "Connect"
+                        : "Unavailable"}
                     </Button>
                   </ListCard>
                 );
               }
 
-              // If connected, show a row for EACH connected identity of this provider
-              return providerIdentities.map((identity) => {
-                const identityEmail = identity.identity_data?.email;
-                const identityName = identity.identity_data?.full_name || identity.identity_data?.name;
-                const disconnectDisabled = identities.length <= 1;
+              return providerConns.map((conn) => {
+                const label = conn.display_name || (conn.username ? `@${conn.username}` : conn.email) || providerName;
+                const detail = [
+                  conn.display_name || (conn.username ? `@${conn.username}` : ""),
+                  conn.email,
+                ]
+                  .filter(Boolean)
+                  .join(" • ");
+                const disconnectDisabled = verifiedEmailCount === 0 && activeLoginConns <= 1;
+                const extraCaps = availableCaps.filter((c) => c !== "sign_in" && !conn.capabilities.includes(c));
 
                 return (
-                  <ListCard key={identity.identity_id}>
+                  <ListCard key={conn.id} className="flex-col sm:flex-row sm:items-center gap-4">
                     <div className="flex items-center gap-4">
                       <ProviderIcon />
                       <div>
                         <p className="font-semibold text-white">{providerName}</p>
-                        <div className="flex flex-col mt-1">
-                          <Badge variant="success" size="sm" dot className="w-fit">Connected</Badge>
-                          {(identityName || identityEmail) && (
-                            <p className="text-[11px] text-white/50 mt-1">
-                              {identityName && <span>{identityName}</span>}
-                              {identityName && identityEmail && <span className="mx-1.5 opacity-50">•</span>}
-                              {identityEmail && <span>{identityEmail}</span>}
-                            </p>
-                          )}
+                        <div className="flex flex-col mt-1 gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={conn.status === "active" ? "success" : "warning"} size="sm" dot className="w-fit">
+                              {conn.status === "active" ? "Connected" : "Needs Re-auth"}
+                            </Badge>
+                            {conn.capabilities.map((cap) => (
+                              <Badge key={cap} size="sm" variant="default">
+                                {CAPABILITY_LABELS[cap] ?? cap}
+                              </Badge>
+                            ))}
+                          </div>
+                          {detail && <p className="text-[11px] text-white/50">{detail}</p>}
                         </div>
                       </div>
                     </div>
-                    {disconnectDisabled ? (
-                      <CustomTooltip content="Since you created your account using this provider, it is your permanent root identity and cannot be disconnected unless you link another provider like Facebook." align="right">
-                        <span>
-                          <Button
-                            variant="outline"
-                            disabled
-                            className="border-white/20 disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            Disconnect
-                          </Button>
-                        </span>
-                      </CustomTooltip>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          // Note: we still just pass the provider string (e.g. 'google'). 
-                          // If they have multiple, the modal's unlinkIdentity might grab the first one, 
-                          // but typically they only have one per provider.
-                          setDisconnectProvider(provider);
-                          setIsDisconnectOpen(true);
-                        }}
-                        className="border-white/20 hover:bg-red-900/30 hover:text-red-400 hover:border-red-900/50"
-                      >
-                        Disconnect
-                      </Button>
-                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+                      {isConfigured && (conn.status !== "active" || extraCaps.length > 0) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={connectingProvider === provider}
+                          onClick={() => handleConnectProvider(provider, availableCaps)}
+                          className="border-white/20 hover:bg-white/10"
+                        >
+                          {conn.status !== "active" ? "Reconnect" : "Grant Permissions"}
+                        </Button>
+                      )}
+                      {disconnectDisabled ? (
+                        <CustomTooltip
+                          content="Add and verify an email address or connect another login provider before disconnecting your only active sign-in method."
+                          align="right"
+                        >
+                          <span>
+                            <Button
+                              variant="outline"
+                              disabled
+                              className="border-white/20 disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              Disconnect
+                            </Button>
+                          </span>
+                        </CustomTooltip>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          onClick={() => {
+                            setDisconnectTarget({ id: conn.id, provider, label });
+                            setIsDisconnectOpen(true);
+                          }}
+                          className="border-white/20 hover:bg-red-900/30 hover:text-red-400 hover:border-red-900/50"
+                        >
+                          Disconnect
+                        </Button>
+                      )}
+                    </div>
                   </ListCard>
                 );
               });
@@ -857,8 +967,22 @@ function SecurityTab() {
       <DisconnectSocialModal
         isOpen={isDisconnectOpen}
         onClose={() => setIsDisconnectOpen(false)}
-        provider={disconnectProvider}
-        onSuccess={() => fetchContacts()}
+        connectionId={disconnectTarget?.id}
+        provider={disconnectTarget?.provider || ""}
+        accountLabel={disconnectTarget?.label}
+        onSuccess={() => {
+          fetchContacts();
+          loadSession();
+        }}
+      />
+      <SecondaryContactModal
+        isOpen={Boolean(pendingLinkResult)}
+        linkResult={pendingLinkResult}
+        onClose={() => setPendingLinkResult(null)}
+        onSuccess={() => {
+          fetchContacts();
+          loadSession();
+        }}
       />
       {verifyContact && (
         <VerifyContactModal
@@ -1286,26 +1410,35 @@ function AdvancedTab() {
 export default function AccountPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get("tab") || "personal";
+  const linkCode = searchParams.get("link_code");
   const setActiveTab = useCallback(
     (tab: string) => setSearchParams({ tab }, { replace: true }),
     [setSearchParams],
   );
+  const clearLinkCode = useCallback(() => {
+    setSearchParams({ tab: "security" }, { replace: true });
+  }, [setSearchParams]);
   const { household, loading, refreshHousehold: fetchHousehold } = useAuth();
-  const [globalLinkError, setGlobalLinkError] = useState("");
+  const [globalLinkError, setGlobalLinkError] = useState(() => searchParams.get("error") || "");
 
   useEffect(() => {
-    // Parse OAuth errors from the hash (e.g. from a failed identity link attempt)
+    if (searchParams.get("error")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("error");
+      if (!next.get("tab")) next.set("tab", "security");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    // Parse OAuth errors from the hash (e.g. legacy fallback)
     if (window.location.hash) {
       const hashParams = new URLSearchParams(window.location.hash.substring(1));
       const error = hashParams.get("error");
       const errorDesc = hashParams.get("error_description");
       if (error || errorDesc) {
-        // One-time mount cleanup of an OAuth error hash; this initialization
-        // case is what the set-state-in-effect rule warns about, but there is
-        // no render cascade here — the hash is cleared immediately below.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setGlobalLinkError(errorDesc ? decodeURIComponent(errorDesc).replace(/\+/g, " ") : "Failed to link identity.");
-        // Force the user to the security tab so they see where the error came from
         setActiveTab("security");
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
       }
@@ -1348,7 +1481,7 @@ export default function AccountPage() {
 
           <div key={activeTab} className="animate-in fade-in slide-in-from-bottom-4 duration-300">
             {activeTab === "personal"       && <PersonalInfoTab household={household} />}
-            {activeTab === "security"       && <SecurityTab />}
+            {activeTab === "security"       && <SecurityTab linkCode={linkCode} onClearLinkCode={clearLinkCode} />}
             {activeTab === "household"      && <HouseholdTab household={household} fetchHousehold={fetchHousehold} loading={loading} />}
             {activeTab === "notifications"  && <NotificationsTab />}
             {activeTab === "billing"        && <BillingTab household={household} />}

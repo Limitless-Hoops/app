@@ -43,12 +43,14 @@ func CreateHousehold(c *fiber.Ctx) error {
 	if !ok || email == "" {
 		email = req.Parent.Email
 	}
+	email = normalizeEmail(email)
 	req.Parent.Email = email // Enforce authenticated email
 
 	phone, ok := c.Locals("phone").(string)
 	if !ok || phone == "" {
 		phone = req.Parent.Phone
 	}
+	phone = normalizePhone(phone)
 	req.Parent.Phone = phone // Enforce authenticated phone
 
 	// Age validation (18+) — H6: use proper calendar arithmetic, not 18*365 days
@@ -83,8 +85,8 @@ func CreateHousehold(c *fiber.Ctx) error {
 		// 1. Look up user strictly by their account ID (JWT sub)
 		if err := tx.First(&user, "id = ?", sub).Error; err == nil {
 			// Backfill profile fields collected at onboarding. Accounts are now
-			// created at OTP login (which only knows the email), so name/DOB may
-			// be empty here on the first household creation.
+			// created at OTP or OAuth login, so name/DOB may be empty here on the
+			// first household creation.
 			updates := map[string]interface{}{}
 			if user.FirstName == "" && req.Parent.FirstName != "" {
 				updates["first_name"] = req.Parent.FirstName
@@ -103,33 +105,13 @@ func CreateHousehold(c *fiber.Ctx) error {
 			}
 
 			// H8: check if they also have a household.
-			// If yes, just return (idempotent). If no, continue to create the household below.
+			// If yes, just return (idempotent). If no, continue to ensure primary contacts & create household.
 			var existingHousehold models.Household
 			if tx.Where("owner_id = ?", user.ID).First(&existingHousehold).Error == nil {
-				// Already has a household — nothing to do
 				return nil
 			}
-			// User exists but has no household — fall through to household creation below
 		} else {
-			// 2. User does not exist. Check if their email is already claimed by ANOTHER account.
-			// C8: only check email conflict when we actually have an email
-			if email != "" {
-				var existingEmail models.UserEmail
-				if tx.Where("email = ?", email).First(&existingEmail).Error == nil {
-					// This email is already claimed by another account.
-					return fiber.NewError(fiber.StatusConflict, "This email is already linked to another Limitless Hoops account.")
-				}
-			}
-
-			// 2.5 User does not exist and email is free. Check if their phone is already claimed.
-			if phone != "" {
-				var existingPhone models.UserPhone
-				if tx.Where("phone = ?", phone).First(&existingPhone).Error == nil {
-					return fiber.NewError(fiber.StatusConflict, "This phone number is already linked to another Limitless Hoops account.")
-				}
-			}
-
-			// 3. User does not exist and email/phone are free — create new user with ID = sub
+			// 2. User does not exist yet — create new user with ID = sub
 			user = models.User{
 				ID:        sub,
 				FirstName: req.Parent.FirstName,
@@ -141,65 +123,74 @@ func CreateHousehold(c *fiber.Ctx) error {
 			if err := tx.Create(&user).Error; err != nil {
 				return err
 			}
+		}
 
-			// C9: Create primary UserEmail ONLY when we actually have an email address
-			if email != "" {
-				userEmail := models.UserEmail{
-					ID:             uuid.New().String(),
-					UserID:         user.ID,
-					Email:          email,
-					IsPrimary:      true,
-					IsVerified:     (authMethod == "email" || sourceProvider == "google"),
-					SourceProvider: sourceProvider,
-					CreatedAt:      time.Now(),
-				}
-				if err := tx.Create(&userEmail).Error; err != nil {
-					return err
-				}
-
-				// Seed notification preferences for email
-				for _, cat := range notifCategories {
-					pref := models.NotificationPreference{
-						ID:         uuid.New().String(),
-						UserID:     user.ID,
-						TargetType: "email",
-						TargetID:   userEmail.ID,
-						Category:   cat,
-						Enabled:    true,
-					}
-					if err := tx.Create(&pref).Error; err != nil {
-						return err
-					}
-				}
+		// Ensure the account has a primary UserEmail (e.g., if signed up via
+		// email-less OAuth like X). Only primary uniqueness is enforced across accounts.
+		var primaryEmailCount int64
+		tx.Model(&models.UserEmail{}).Where("user_id = ? AND is_primary = ?", user.ID, true).Count(&primaryEmailCount)
+		if primaryEmailCount == 0 && email != "" {
+			var conflictingEmail models.UserEmail
+			if err := tx.Where("LOWER(email) = ? AND is_primary = ? AND user_id != ?", email, true, user.ID).First(&conflictingEmail).Error; err == nil {
+				return fiber.NewError(fiber.StatusConflict, "This email is already the primary email on another Limitless Hoops account.")
 			}
-
-			// Create primary UserPhone (if phone provided)
-			if phone != "" {
-				userPhone := models.UserPhone{
+			userEmail := models.UserEmail{
+				ID:             uuid.New().String(),
+				UserID:         user.ID,
+				Email:          email,
+				IsPrimary:      true,
+				IsVerified:     authMethod == "email" || sourceProvider == "google" || sourceProvider == "apple" || sourceProvider == "microsoft",
+				SourceProvider: sourceProvider,
+				CreatedAt:      time.Now(),
+			}
+			if err := tx.Create(&userEmail).Error; err != nil {
+				return err
+			}
+			for _, cat := range notifCategories {
+				pref := models.NotificationPreference{
 					ID:         uuid.New().String(),
 					UserID:     user.ID,
-					Phone:      phone,
-					IsPrimary:  true,
-					IsVerified: (authMethod == "phone"),
-					CreatedAt:  time.Now(),
+					TargetType: "email",
+					TargetID:   userEmail.ID,
+					Category:   cat,
+					Enabled:    true,
 				}
-				if err := tx.Create(&userPhone).Error; err != nil {
+				if err := tx.Create(&pref).Error; err != nil {
 					return err
 				}
+			}
+		}
 
-				// Seed notification preferences for phone
-				for _, cat := range notifCategories {
-					pref := models.NotificationPreference{
-						ID:         uuid.New().String(),
-						UserID:     user.ID,
-						TargetType: "phone",
-						TargetID:   userPhone.ID,
-						Category:   cat,
-						Enabled:    true,
-					}
-					if err := tx.Create(&pref).Error; err != nil {
-						return err
-					}
+		// Ensure the account has a primary UserPhone on creation/onboarding.
+		var primaryPhoneCount int64
+		tx.Model(&models.UserPhone{}).Where("user_id = ? AND is_primary = ?", user.ID, true).Count(&primaryPhoneCount)
+		if primaryPhoneCount == 0 && phone != "" {
+			var conflictingPhone models.UserPhone
+			if err := tx.Where("phone = ? AND is_primary = ? AND user_id != ?", phone, true, user.ID).First(&conflictingPhone).Error; err == nil {
+				return fiber.NewError(fiber.StatusConflict, "This phone number is already the primary phone on another Limitless Hoops account.")
+			}
+			userPhone := models.UserPhone{
+				ID:         uuid.New().String(),
+				UserID:     user.ID,
+				Phone:      phone,
+				IsPrimary:  true,
+				IsVerified: authMethod == "phone",
+				CreatedAt:  time.Now(),
+			}
+			if err := tx.Create(&userPhone).Error; err != nil {
+				return err
+			}
+			for _, cat := range notifCategories {
+				pref := models.NotificationPreference{
+					ID:         uuid.New().String(),
+					UserID:     user.ID,
+					TargetType: "phone",
+					TargetID:   userPhone.ID,
+					Category:   cat,
+					Enabled:    true,
+				}
+				if err := tx.Create(&pref).Error; err != nil {
+					return err
 				}
 			}
 		}

@@ -16,8 +16,8 @@ export default function OnboardingPage() {
       session?.user?.phones?.[0]?.phone ??
       "";
     return {
-      firstName: "",
-      lastName: "",
+      firstName: session?.user?.first_name || "",
+      lastName: session?.user?.last_name || "",
       email: session?.user?.email || "",
       phoneNumber: primaryPhone ? formatPhone(primaryPhone) : "",
       dob: "",

@@ -18,6 +18,39 @@ const REFRESH_TOKEN_KEY="lh.auth.rt";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
+export type OAuthProviderId = "google" | "facebook" | "apple" | "microsoft" | "x";
+
+export interface OAuthProviderInfo {
+  id: OAuthProviderId;
+  label: string;
+  enabled: boolean;
+  supports_email: boolean;
+  available_capabilities: string[];
+}
+
+export interface ConnectedAccount {
+  id: string;
+  provider: OAuthProviderId | string;
+  email?: string;
+  email_verified: boolean;
+  phone?: string;
+  display_name?: string;
+  username?: string;
+  avatar_url?: string;
+  can_login: boolean;
+  scopes: string[];
+  capabilities: string[];
+  status: "active" | "needs_reauth" | "revoked" | string;
+  created_at: string;
+}
+
+export interface LinkResult {
+  connection: ConnectedAccount;
+  suggested_email?: string;
+  suggested_email_verified?: boolean;
+  suggested_phone?: string;
+}
+
 export interface AuthUserContact {
   id: string;
   email?: string;
@@ -36,6 +69,7 @@ export interface AuthUser {
   dob?: string;
   emails?: AuthUserContact[];
   phones?: AuthUserContact[];
+  connections?: ConnectedAccount[];
 }
 
 export interface AuthSession {
@@ -48,6 +82,7 @@ export interface VerifyResult {
   refresh_token: string;
   user: Record<string, unknown>;
   household: unknown | null;
+  is_new_user?: boolean;
 }
 
 // Raw user as returned by GET /api/auth/me, before normalization.
@@ -198,6 +233,124 @@ export async function logoutUser(): Promise<void> {
     });
   } catch {
     // Best effort — local tokens are already cleared.
+  }
+}
+
+// ── OAuth & Connected Accounts ───────────────────────────────────────────────
+
+export async function fetchOAuthProviders(): Promise<OAuthProviderInfo[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/oauth/providers`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.providers) ? data.providers : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getOAuthLoginUrl(provider: string, redirectTo = "/dashboard"): string {
+  const params = new URLSearchParams({ redirect_to: redirectTo });
+  return `${API_BASE}/api/auth/oauth/${encodeURIComponent(provider)}/start?${params.toString()}`;
+}
+
+export function navigateExternal(url: string): void {
+  window.location.assign(url);
+}
+
+export async function exchangeOAuthCode(
+  code: string,
+): Promise<{ ok: true; data: VerifyResult } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/oauth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || `OAuth exchange failed (${res.status})` };
+    }
+    return { ok: true, data: data as VerifyResult };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function fetchMyConnections(): Promise<ConnectedAccount[]> {
+  const res = await apiFetch("/api/users/me/connections");
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => []);
+  return Array.isArray(data) ? data : [];
+}
+
+export async function startProviderConnection(
+  provider: string,
+  capabilities: string[] = ["sign_in"],
+): Promise<{ ok: true; auth_url: string } | { ok: false; error: string }> {
+  try {
+    const res = await apiFetch(`/api/users/me/connections/${encodeURIComponent(provider)}/start`, {
+      method: "POST",
+      body: JSON.stringify({ capabilities, redirect_to: "/account" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.auth_url) {
+      return { ok: false, error: data.error || "Failed to start provider connection" };
+    }
+    return { ok: true, auth_url: data.auth_url as string };
+  } catch {
+    return { ok: false, error: "Network error while starting connection" };
+  }
+}
+
+export async function fetchOAuthLinkResult(
+  linkCode: string,
+): Promise<{ ok: true; data: LinkResult } | { ok: false; error: string }> {
+  try {
+    const res = await apiFetch(`/api/users/me/connections/link-result?code=${encodeURIComponent(linkCode)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Could not load link result" };
+    }
+    return { ok: true, data: data as LinkResult };
+  } catch {
+    return { ok: false, error: "Network error" };
+  }
+}
+
+export async function acceptConnectionContact(
+  connectionId: string,
+  payload: { add_email?: boolean; add_phone?: boolean },
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await apiFetch(`/api/users/me/connections/${encodeURIComponent(connectionId)}/accept-contact`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || "Failed to add secondary contact" };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Network error" };
+  }
+}
+
+export async function disconnectConnection(
+  connectionId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await apiFetch(`/api/users/me/connections/${encodeURIComponent(connectionId)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || "Failed to disconnect account" };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Network error" };
   }
 }
 

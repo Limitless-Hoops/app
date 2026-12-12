@@ -32,8 +32,32 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+func normalizePhone(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var digits strings.Builder
+	for _, r := range trimmed {
+		if r >= '0' && r <= '9' {
+			digits.WriteRune(r)
+		}
+	}
+	d := digits.String()
+	if len(d) == 10 {
+		return "+1" + d
+	}
+	if len(d) == 11 && d[0] == '1' {
+		return "+" + d
+	}
+	if strings.HasPrefix(trimmed, "+") {
+		return "+" + d
+	}
+	return trimmed
+}
+
 // RequestAuthOTP handles POST /api/auth/otp/request.
-// Issues a 6-digit code for the given email and sends it via Resend.
+// Issues a 6-digit code for the given email and sends it via SMTP.
 // Always returns 200 to avoid leaking which emails are registered.
 func RequestAuthOTP(c *fiber.Ctx) error {
 	var req struct {
@@ -70,7 +94,7 @@ func RequestAuthOTP(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not issue code"})
 	}
 
-	// sendEmailOTP logs the code in dev when RESEND_API_KEY is unset.
+	// sendEmailOTP logs the code in dev when SMTP_HOST is unset.
 	if err := sendEmailOTP(email, code); err != nil {
 		// Delivery failure shouldn't 500 the request in dev; log and continue.
 		log.Printf("auth: OTP email delivery failed for %s: %v", email, err)
@@ -124,18 +148,20 @@ func VerifyAuthOTP(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
 	}
 
-	accessToken, err := auth.IssueAccessToken(user.ID, email, "email")
+	accessToken, err := auth.IssueAccessToken(user.ID, email, "email", "manual")
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
 	}
 
 	rawRefresh, refreshHash := auth.GenerateRefreshToken()
 	rt := models.RefreshToken{
-		ID:        uuid.New().String(),
-		UserID:    user.ID,
-		TokenHash: refreshHash,
-		ExpiresAt: time.Now().Add(auth.RefreshTokenTTL()),
-		CreatedAt: time.Now(),
+		ID:         uuid.New().String(),
+		UserID:     user.ID,
+		TokenHash:  refreshHash,
+		AuthMethod: "email",
+		Provider:   "manual",
+		ExpiresAt:  time.Now().Add(auth.RefreshTokenTTL()),
+		CreatedAt:  time.Now(),
 	}
 	if err := database.DB.Create(&rt).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
@@ -183,7 +209,15 @@ func RefreshToken(c *fiber.Ctx) error {
 	}
 
 	email := primaryEmailForUser(user.ID)
-	accessToken, err := auth.IssueAccessToken(user.ID, email, "email")
+	authMethod := rt.AuthMethod
+	if authMethod == "" {
+		authMethod = "email"
+	}
+	provider := rt.Provider
+	if provider == "" {
+		provider = "manual"
+	}
+	accessToken, err := auth.IssueAccessToken(user.ID, email, authMethod, provider)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not refresh"})
 	}
@@ -219,7 +253,11 @@ func GetMe(c *fiber.Ctx) error {
 	if err := database.DB.Preload("Emails").Preload("Phones").First(&user, "id = ?", userID).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
 	}
-	return c.JSON(fiber.Map{"user": user, "household": loadHouseholdForUser(userID)})
+	return c.JSON(fiber.Map{
+		"user":        user,
+		"household":   loadHouseholdForUser(userID),
+		"connections": loadConnectionsForUser(userID),
+	})
 }
 
 // getOrCreateUserByEmail returns the user owning the given verified email,
@@ -228,7 +266,9 @@ func getOrCreateUserByEmail(email string) (models.User, error) {
 	var user models.User
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var existing models.UserEmail
-		if err := tx.Where("email = ?", email).First(&existing).Error; err == nil {
+		// Only match a PRIMARY email on an existing account so a secondary contact
+		// on someone else's account can still be used as a primary login here.
+		if err := tx.Where("LOWER(email) = ? AND is_primary = ?", email, true).First(&existing).Error; err == nil {
 			// Existing account — load the user.
 			return tx.First(&user, "id = ?", existing.UserID).Error
 		}

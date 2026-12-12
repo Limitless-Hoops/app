@@ -2,14 +2,14 @@ package handlers
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/resend/resend-go/v2"
 	"github.com/limitless-hoops/api/database"
+	"github.com/limitless-hoops/api/mail"
 	"github.com/limitless-hoops/api/models"
 )
 
@@ -41,30 +41,16 @@ func createOTP(targetID string, targetType string) (*models.ContactVerification,
 	return &ver, nil
 }
 
-// Send OTP via Resend
+// Send OTP via SMTP (or log to stdout in dev when SMTP_HOST is unset)
 func sendEmailOTP(email string, code string) error {
-	apiKey := os.Getenv("RESEND_API_KEY")
-	if apiKey == "" {
-		log.Printf("RESEND_API_KEY not set. Mocking email to %s with code %s\n", email, code)
+	textBody := fmt.Sprintf("Your 6-digit Limitless Hoops verification code is: %s\n\nThis code will expire in 10 minutes.", code)
+	htmlBody := fmt.Sprintf("<h2>Verify your email</h2><p>Your 6-digit verification code is: <strong>%s</strong></p><p>This code will expire in 10 minutes.</p>", code)
+
+	err := mail.Send(email, "Your Verification Code", textBody, htmlBody)
+	if errors.Is(err, mail.ErrNotConfigured) {
+		log.Printf("SMTP_HOST not set. Mocking email to %s with code %s\n", email, code)
 		return nil
 	}
-
-	client := resend.NewClient(apiKey)
-
-	fromEmail := os.Getenv("RESEND_FROM_EMAIL")
-	if fromEmail == "" {
-		// Resend's default testing domain. Only allows sending to your own signup email!
-		fromEmail = "onboarding@resend.dev"
-	}
-
-	params := &resend.SendEmailRequest{
-		From:    fromEmail,
-		To:      []string{email},
-		Subject: "Your Verification Code",
-		Html:    fmt.Sprintf("<h2>Verify your email</h2><p>Your 6-digit verification code is: <strong>%s</strong></p><p>This code will expire in 10 minutes.</p>", code),
-	}
-
-	_, err := client.Emails.Send(params)
 	if err != nil {
 		log.Printf("Failed to send email to %s: %v", email, err)
 		return err

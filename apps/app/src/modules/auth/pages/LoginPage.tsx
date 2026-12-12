@@ -1,6 +1,7 @@
 import { isValidEmailOrPhone, formatPhone } from "@lh/ui/utils";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+  Alert,
   BrandLogo,
   Button,
   Card,
@@ -8,29 +9,49 @@ import {
   Divider,
   Input,
   PageShell,
-  SocialProviderIcon,
-  type SocialProvider,
 } from "@lh/ui";
 import { company } from "@lh/ui/brand";
-import { useNavigate, Link } from "react-router-dom";
-import { requestOtp } from "@/lib/api";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { fetchOAuthProviders, getOAuthLoginUrl, navigateExternal, requestOtp, type OAuthProviderInfo } from "@/lib/api";
+import { OAuthProviderIcon } from "@/modules/auth/components/OAuthProviderIcon";
 
-const SOCIAL_PROVIDERS: Array<{
-  id: SocialProvider;
-  label: string;
-  disabled: boolean;
-}> = [
-  { id: "google", label: "Google", disabled: true },
-  { id: "facebook", label: "Facebook", disabled: true },
-  { id: "apple", label: "Apple", disabled: true },
+const DEFAULT_PROVIDERS: OAuthProviderInfo[] = [
+  { id: "facebook", label: "Facebook", enabled: false, supports_email: true, available_capabilities: ["sign_in"] },
+  { id: "x", label: "X", enabled: false, supports_email: false, available_capabilities: ["sign_in"] },
+  { id: "microsoft", label: "Microsoft", enabled: false, supports_email: true, available_capabilities: ["sign_in"] },
+  { id: "apple", label: "Apple", enabled: false, supports_email: true, available_capabilities: ["sign_in"] },
+  { id: "google", label: "Google", enabled: false, supports_email: true, available_capabilities: ["sign_in"] },
 ];
 
 export default function LoginPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [oauthError, setOauthError] = useState(() => searchParams.get("error") || "");
+  const [providers, setProviders] = useState<OAuthProviderInfo[]>(DEFAULT_PROVIDERS);
   const [identifier, setIdentifier] = useState("");
   const isPhoneInput = /^\d{10}$/.test(identifier.replace(/\D/g, "")) && !/[a-zA-Z@]/.test(identifier);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (searchParams.get("error")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("error");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    let active = true;
+    fetchOAuthProviders().then((list) => {
+      if (active && list.length > 0) {
+        setProviders(list);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSendCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,38 +98,47 @@ export default function LoginPage() {
       {/* Glassmorphic Login Card */}
       <Card variant="glass" className="w-full animate-in fade-in slide-in-from-bottom-6 duration-1000 delay-150 fill-mode-both">
         <CardContent className="p-6 sm:p-8">
+          {oauthError && (
+            <Alert variant="destructive" onDismiss={() => setOauthError("")} className="mb-5">
+              {oauthError}
+            </Alert>
+          )}
+
           {/* Social Auth Grid */}
-          <div className="grid grid-cols-3 gap-3">
-            {SOCIAL_PROVIDERS.map((provider) => (
-              <Button
-                key={provider.id}
-                type="button"
-                variant="outline"
-                aria-disabled={provider.disabled}
-                onClick={() => {
-                  if (!provider.disabled) {
-                    // Social sign-in returns when the self-hosted OAuth flow lands.
-                  }
-                }}
-                className={`group relative h-12 w-full border border-white/10 bg-black transition-all font-semibold shadow-sm overflow-hidden ${
-                  provider.disabled ? "text-white/40 cursor-not-allowed" : "text-white hover:bg-white/10"
-                }`}
-              >
-                <div
-                  className={`flex items-center justify-center gap-2 transition-transform duration-300 ${
-                    provider.disabled ? "group-hover:-translate-y-12" : ""
+          <div className="flex flex-wrap justify-center gap-2.5">
+            {providers.map((provider) => {
+              const disabled = !provider.enabled;
+              return (
+                <Button
+                  key={provider.id}
+                  type="button"
+                  variant="outline"
+                  aria-disabled={disabled}
+                  onClick={() => {
+                    if (!disabled) {
+                      navigateExternal(getOAuthLoginUrl(provider.id));
+                    }
+                  }}
+                  className={`group relative h-12 min-w-[108px] flex-1 basis-[calc(50%-0.375rem)] sm:basis-[calc(33.333%-0.5rem)] border border-white/10 bg-black transition-all font-semibold shadow-sm overflow-hidden ${
+                    disabled ? "text-white/40 cursor-not-allowed" : "text-white hover:bg-white/10"
                   }`}
                 >
-                  <SocialProviderIcon provider={provider.id} />
-                  {provider.label}
-                </div>
-                {provider.disabled && (
-                  <div className="absolute inset-0 flex items-center justify-center translate-y-12 transition-transform duration-300 group-hover:translate-y-0 text-white/70">
-                    Unavailable
+                  <div
+                    className={`flex items-center justify-center gap-2 transition-transform duration-300 ${
+                      disabled ? "group-hover:-translate-y-12" : ""
+                    }`}
+                  >
+                    <OAuthProviderIcon provider={provider.id} />
+                    <span>{provider.label}</span>
                   </div>
-                )}
-              </Button>
-            ))}
+                  {disabled && (
+                    <div className="absolute inset-0 flex items-center justify-center translate-y-12 transition-transform duration-300 group-hover:translate-y-0 text-xs text-white/70">
+                      Not Configured
+                    </div>
+                  )}
+                </Button>
+              );
+            })}
           </div>
 
           <Divider label="Or continue with code" />
