@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@lh/ui": "npm:@limitless-hoops/ui@^0.2.0",
-    "@supabase/supabase-js": "^2.117.0",
     "dotenv": "^18.0.4",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

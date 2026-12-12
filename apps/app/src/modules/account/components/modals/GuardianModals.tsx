@@ -1,12 +1,18 @@
 import { useState } from "react";
 import { Dialog, Button, FormField, SelectField } from "@lh/ui";
 import { formatPhone, normalizePhoneForAPI } from "@lh/ui/utils";
-import { supabase } from "@/lib/supabase";
+import { apiFetch } from "@/lib/api";
+
+interface GuardianPlayerOption {
+  id: string;
+  first_name: string;
+  last_name: string;
+}
 
 interface AddGuardianModalProps {
   isOpen: boolean;
   onClose: () => void;
-  players?: any[];
+  players?: GuardianPlayerOption[];
 }
 
 export function AddGuardianModal({ isOpen, onClose, players = [] }: AddGuardianModalProps) {
@@ -25,12 +31,10 @@ export function AddGuardianModal({ isOpen, onClose, players = [] }: AddGuardianM
     
     setIsSubmitting(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`http://localhost:3000/api/players/${playerId}/contacts`, {
+      const res = await apiFetch(`/api/players/${playerId}/contacts`, {
         method: "POST",
         headers: { 
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${session?.access_token}`
+          "Content-Type": "application/json"
         },
         body: JSON.stringify({
           first_name: firstName,
@@ -92,10 +96,18 @@ export function AddGuardianModal({ isOpen, onClose, players = [] }: AddGuardianM
   );
 }
 
+export interface GuardianContact {
+  id: string;
+  player_id: string;
+  first_name: string;
+  last_name: string;
+  playerName?: string;
+}
+
 interface RemoveGuardianModalProps {
   isOpen: boolean;
   onClose: () => void;
-  contact: any;
+  contact: GuardianContact | null;
 }
 
 export function RemoveGuardianModal({ isOpen, onClose, contact }: RemoveGuardianModalProps) {
@@ -105,10 +117,8 @@ export function RemoveGuardianModal({ isOpen, onClose, contact }: RemoveGuardian
     if (!contact) return;
     setIsSubmitting(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`http://localhost:3000/api/players/${contact.player_id}/contacts/${contact.id}`, {
+      const res = await apiFetch(`/api/players/${contact.player_id}/contacts/${contact.id}`, {
         method: "DELETE",
-        headers: { "Authorization": `Bearer ${session?.access_token}` },
       });
       if (!res.ok) throw new Error("Failed to remove contact");
       onClose();

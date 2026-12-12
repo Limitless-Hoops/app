@@ -11,6 +11,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/stripe/stripe-go/v76"
 
+	"github.com/limitless-hoops/api/auth"
 	"github.com/limitless-hoops/api/database"
 	"github.com/limitless-hoops/api/handlers"
 	"github.com/limitless-hoops/api/middleware"
@@ -21,6 +22,12 @@ func main() {
 	if err := godotenv.Load(); err != nil {
 		log.Println("No .env file found, relying on environment variables")
 	}
+
+	// Initialize self-hosted auth (HS256 secret). Must succeed before serving.
+	if err := auth.Init(); err != nil {
+		log.Fatal("Failed to initialize auth: ", err)
+	}
+	log.Println("Auth initialized (self-hosted HS256)")
 
 	database.ConnectDB()
 
@@ -47,8 +54,16 @@ func main() {
 	// Stripe Webhooks (Unprotected, uses signature verification)
 	app.Post("/api/webhooks/stripe", handlers.HandleStripeWebhook)
 
+	// Self-hosted auth (public — no token required to log in)
+	authPublic := app.Group("/api/auth")
+	authPublic.Post("/otp/request", handlers.RequestAuthOTP)
+	authPublic.Post("/otp/verify", handlers.VerifyAuthOTP)
+	authPublic.Post("/refresh", handlers.RefreshToken)
+	authPublic.Post("/logout", handlers.Logout)
+
 	// API Routes (Accounts/Households)
 	api := app.Group("/api", middleware.Protected())
+	api.Get("/auth/me", handlers.GetMe)
 	api.Post("/households", handlers.CreateHousehold)
 	api.Get("/households/me", handlers.GetMyHousehold)
 	api.Get("/households/:id", handlers.GetHousehold)

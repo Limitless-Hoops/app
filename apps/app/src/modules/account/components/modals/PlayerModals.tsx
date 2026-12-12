@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Dialog, Button, FormField } from "@lh/ui";
 import { getDateOfBirthMax, formatPhone, normalizePhoneForAPI } from "@lh/ui/utils";
-import { supabase } from "@/lib/supabase";
+import { apiFetch } from "@/lib/api";
 
 interface AddPlayerModalProps {
   isOpen: boolean;
@@ -17,7 +17,7 @@ export function AddPlayerModal({ isOpen, onClose, householdId }: AddPlayerModalP
   const [relationship, setRelationship] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [_isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSave = async () => {
     if (!householdId) {
@@ -28,12 +28,10 @@ export function AddPlayerModal({ isOpen, onClose, householdId }: AddPlayerModalP
     
     setIsSubmitting(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`http://localhost:3000/api/households/${householdId}/players`, {
+      const res = await apiFetch(`/api/households/${householdId}/players`, {
         method: "POST",
         headers: { 
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${session?.access_token}`
+          "Content-Type": "application/json"
         },
         body: JSON.stringify({
           first_name: firstName,
@@ -75,8 +73,8 @@ export function AddPlayerModal({ isOpen, onClose, householdId }: AddPlayerModalP
         <FormField label="Email Address (Optional)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} hint="If provided, player will receive their own notifications." />
         <FormField label="Phone Number (Optional)" type="tel" prefixText="+1" value={phone} onChange={(e) => setPhone(formatPhone(e.target.value))} />
         <div className="mt-8 flex justify-end gap-3">
-          <Button variant="ghost" onClick={onClose} className="text-white hover:bg-white/10">Cancel</Button>
-          <Button onClick={handleSave}>Add Player</Button>
+          <Button variant="ghost" onClick={onClose} disabled={isSubmitting} className="text-white hover:bg-white/10">Cancel</Button>
+          <Button onClick={handleSave} disabled={isSubmitting}>{isSubmitting ? "Adding..." : "Add Player"}</Button>
         </div>
       </div>
     </Dialog>

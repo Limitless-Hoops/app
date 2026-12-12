@@ -47,6 +47,7 @@ export default function VerifyCodeForm({ identifier, onVerify, onResend, loading
     setCooldown(60);
   };
 
+
   return (
     <div className="text-center w-full">
       <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-white/5 border border-white/10 text-white shadow-inner">

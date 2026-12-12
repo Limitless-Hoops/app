@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { LoadingScreen } from "@lh/ui";
-import { useAuth } from "../contexts/AuthContext";
+import { useAuth } from "../contexts/auth-context";
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { session, household, loading } = useAuth();

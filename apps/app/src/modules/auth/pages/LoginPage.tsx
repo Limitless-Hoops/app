@@ -1,4 +1,4 @@
-import { normalizePhoneForAPI, isValidEmailOrPhone, formatPhone } from "@lh/ui/utils";
+import { isValidEmailOrPhone, formatPhone } from "@lh/ui/utils";
 import { useState } from "react";
 import {
   BrandLogo,
@@ -13,15 +13,15 @@ import {
 } from "@lh/ui";
 import { company } from "@lh/ui/brand";
 import { useNavigate, Link } from "react-router-dom";
-import { supabase } from "@/lib/supabase";
+import { requestOtp } from "@/lib/api";
 
 const SOCIAL_PROVIDERS: Array<{
   id: SocialProvider;
   label: string;
   disabled: boolean;
 }> = [
-  { id: "google", label: "Google", disabled: false },
-  { id: "facebook", label: "Facebook", disabled: false },
+  { id: "google", label: "Google", disabled: true },
+  { id: "facebook", label: "Facebook", disabled: true },
   { id: "apple", label: "Apple", disabled: true },
 ];
 
@@ -36,29 +36,25 @@ export default function LoginPage() {
     e.preventDefault();
     const val = identifier.trim();
     if (!val) {
-      setError("Email address or phone number is required");
+      setError("Email address is required");
       return;
     }
+    // The self-hosted auth API issues email codes only for now.
+    if (!val.includes("@")) {
+      setError("Phone sign-in is coming soon — please use your email address");
+      return;
+    }
+    // M1: validate format before hitting the API
     if (!isValidEmailOrPhone(val)) {
-      setError("Please enter a valid email address or US/Canadian phone number");
+      setError("Please enter a valid email address");
       return;
     }
-
     setLoading(true);
-    let authError = null;
-
-    if (val.includes("@")) {
-      const { error } = await supabase.auth.signInWithOtp({ email: val });
-      authError = error;
-    } else {
-      const { error } = await supabase.auth.signInWithOtp({ phone: normalizePhoneForAPI(val) });
-      authError = error;
-    }
-
+    const result = await requestOtp(val);
     setLoading(false);
 
-    if (authError) {
-      setError(authError.message);
+    if (!result.ok) {
+      setError(result.error || "Failed to send code");
       return;
     }
 
@@ -91,10 +87,7 @@ export default function LoginPage() {
                 aria-disabled={provider.disabled}
                 onClick={() => {
                   if (!provider.disabled) {
-                    supabase.auth.signInWithOAuth({
-                      provider: provider.id as any,
-                      options: { redirectTo: window.location.origin + "/dashboard" },
-                    });
+                    // Social sign-in returns when the self-hosted OAuth flow lands.
                   }
                 }}
                 className={`group relative h-12 w-full border border-white/10 bg-black transition-all font-semibold shadow-sm overflow-hidden ${
@@ -125,7 +118,7 @@ export default function LoginPage() {
             <div className="space-y-2">
               <Input
                 type="text"
-                placeholder="Email address or phone number"
+                placeholder="Email address"
                 className="h-14 text-base"
                 value={identifier}
                 error={error}
@@ -142,7 +135,7 @@ export default function LoginPage() {
                     return;
                   }
 
-                  let stripped = val.replace(/[\(\)\-\s]/g, "");
+                  let stripped = val.replace(/[()\s-]/g, "");
                   if (stripped.startsWith("+1")) {
                     stripped = stripped.replace("+1", "1");
                   }
@@ -163,7 +156,7 @@ export default function LoginPage() {
                   if (error) setError("");
                 }}
               />
-              <p className="text-[11px] text-white/40 pt-1">Only US/Canadian numbers are allowed.</p>
+              <p className="text-[11px] text-white/40 pt-1">We'll email you a 6-digit login code.</p>
             </div>
             <Button type="submit" size="lg" className="w-full" disabled={loading}>
               {loading ? "Sending Code..." : "Send Login Code"}

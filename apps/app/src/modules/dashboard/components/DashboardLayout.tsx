@@ -2,7 +2,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { AvatarMenu, Footer, Navbar, type LinkRendererProps } from "@lh/ui";
 import { getInitials } from "@lh/ui/utils";
-import { useAuth } from "@/modules/auth/contexts/AuthContext";
+import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 const renderRouterLink = ({ href, children, ...props }: LinkRendererProps) => (
   <Link to={href} {...props}>
@@ -12,9 +12,10 @@ const renderRouterLink = ({ href, children, ...props }: LinkRendererProps) => (
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { household, signOut } = useAuth();
-
-  const user = household?.users?.[0];
-  const initials = getInitials(user?.first_name, user?.last_name);
+  // The household owner is the signed-in user; there is no `users` array on
+  // a household (the old code silently fell back to "U" forever).
+  const owner = household?.owner;
+  const initials = getInitials(owner?.first_name, owner?.last_name);
 
   const handleSignOut = async () => {
     await signOut();

@@ -1,47 +1,30 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Alert, Button, Card, CardContent, FormField, PageShell } from "@lh/ui";
 import { useNavigate } from "react-router-dom";
 import { formatPhone, normalizePhoneForAPI, getDateOfBirthMax } from "@lh/ui/utils";
-import { supabase } from "@/lib/supabase";
-import { useAuth } from "@/modules/auth/contexts/AuthContext";
+import { apiFetch, getAccessToken } from "@/lib/api";
+import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 export default function OnboardingPage() {
   const navigate = useNavigate();
   const { session, refreshHousehold, signOut } = useAuth();
-  const [formData, setFormData] = useState({
-    firstName: "",
-    lastName: "",
-    email: "",
-    phoneNumber: "",
-    dob: "",
+  // The route guard guarantees a session before this page mounts, so the
+  // email/phone pre-fill happens once here in the lazy initializer.
+  const [formData, setFormData] = useState(() => {
+    const primaryPhone =
+      session?.user?.phones?.find((p) => p.is_primary)?.phone ??
+      session?.user?.phones?.[0]?.phone ??
+      "";
+    return {
+      firstName: "",
+      lastName: "",
+      email: session?.user?.email || "",
+      phoneNumber: primaryPhone ? formatPhone(primaryPhone) : "",
+      dob: "",
+    };
   });
 
-  useEffect(() => {
-    if (session?.user) {
-      const metadata = session.user.user_metadata || {};
-      const fullName = metadata.full_name || metadata.name || "";
-      const userEmail = session.user.email || "";
-      const userPhone = session.user.phone || "";
-
-      let initialFirstName = "";
-      let initialLastName = "";
-
-      if (fullName) {
-        const parts = fullName.trim().split(" ");
-        initialFirstName = parts[0];
-        initialLastName = parts.slice(1).join(" ");
-      }
-
-      setFormData((prev) => ({
-        ...prev,
-        firstName: prev.firstName || initialFirstName,
-        lastName: prev.lastName || initialLastName,
-        email: prev.email || userEmail,
-        phoneNumber: prev.phoneNumber || (userPhone ? formatPhone(userPhone) : ""),
-      }));
-    }
-  }, [session]);
-
+  // Track validation errors natively in React to replace browser tooltips
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [apiError, setApiError] = useState("");
@@ -68,11 +51,9 @@ export default function OnboardingPage() {
     if (!formData.lastName.trim()) {
       newErrors.lastName = "Last name is required";
     }
-    const isPhoneOnlyUser = !session?.user?.email && !!session?.user?.phone;
-    if (!isPhoneOnlyUser) {
-      if (!formData.email.trim() || !formData.email.includes("@")) {
-        newErrors.email = "Valid email address is required";
-      }
+    // Sign-in is email-based, so the email is always required
+    if (!formData.email.trim() || !formData.email.includes("@")) {
+      newErrors.email = "Valid email address is required";
     }
     if (!formData.phoneNumber.trim()) {
       newErrors.phoneNumber = "Phone number is required";
@@ -93,17 +74,12 @@ export default function OnboardingPage() {
     setApiError("");
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
+      if (!getAccessToken()) {
         throw new Error("No active session. Please log in again.");
       }
 
-      const response = await fetch("http://localhost:3000/api/households", {
+      const response = await apiFetch("/api/households", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${session.access_token}`,
-        },
         body: JSON.stringify({
           parent: {
             first_name: formData.firstName,
@@ -121,7 +97,7 @@ export default function OnboardingPage() {
         try {
           const resJson = await response.json();
           if (resJson.error) errMsg = resJson.error;
-        } catch (e) {
+        } catch {
           // Ignore JSON parsing errors
         }
         throw new Error(errMsg);
@@ -129,9 +105,9 @@ export default function OnboardingPage() {
 
       await refreshHousehold();
       navigate("/dashboard");
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      setApiError(err.message || "Something went wrong. Please ensure the API is running.");
+      setApiError((err instanceof Error && err.message) || "Something went wrong. Please ensure the API is running.");
     } finally {
       setIsSubmitting(false);
     }
@@ -195,7 +171,7 @@ export default function OnboardingPage() {
                 onChange={handleChange}
                 placeholder="(555) 000-0000"
                 error={errors.phoneNumber}
-                disabled={!!session?.user?.phone}
+                disabled={(session?.user?.phones?.length ?? 0) > 0}
                 className="h-14 text-base"
               />
 

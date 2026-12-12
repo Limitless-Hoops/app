@@ -159,7 +159,8 @@ func main() {
 				}
 			}
 
-			// Create Household owned by the parent
+			// Create Household owned by the parent (household ownership is the
+			// owner_id column; the old HouseholdUser join table no longer exists).
 			householdID := uuid.New().String()
 			household := models.Household{ID: householdID, OwnerID: userID}
 			if err := tx.Save(&household).Error; err != nil {
@@ -183,12 +184,13 @@ func main() {
 				return err
 			}
 
-			// Link Player to Household
+			// Link player to household (same join table CreateHousehold uses)
 			hp := models.HouseholdPlayer{
-				HouseholdID: householdID,
-				PlayerID:    personID,
+				HouseholdID:  householdID,
+				PlayerID:     player.ID,
+				Relationship: "Primary",
 			}
-			if err := tx.Save(&hp).Error; err != nil {
+			if err := tx.Create(&hp).Error; err != nil {
 				return err
 			}
 		}
