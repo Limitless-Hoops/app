@@ -56,7 +56,7 @@ func TestIssueAndParseAccessTokenWithProvider(t *testing.T) {
 		t.Fatalf("Init failed: %v", err)
 	}
 
-	tok, err := IssueAccessToken("user-123", "parent@example.com", "microsoft", "microsoft")
+	tok, err := IssueAccessToken("user-123", "parent@example.com", "google", "google")
 	if err != nil {
 		t.Fatalf("IssueAccessToken failed: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestIssueAndParseAccessTokenWithProvider(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseAccessToken failed: %v", err)
 	}
-	if claims.UserID != "user-123" || claims.Email != "parent@example.com" || claims.AuthMethod != "microsoft" || claims.Provider != "microsoft" {
+	if claims.UserID != "user-123" || claims.Email != "parent@example.com" || claims.AuthMethod != "google" || claims.Provider != "google" {
 		t.Fatalf("unexpected claims: %+v", claims)
 	}
 }

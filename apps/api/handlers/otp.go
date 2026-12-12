@@ -5,6 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,24 +25,39 @@ func generateOTPCode() string {
 	return code[len(code)-6:] // ensure exactly 6 digits
 }
 
-// Generate and save an OTP to the database for a target email/phone ID
-func createOTP(targetID string, targetType string) (*models.ContactVerification, error) {
+// Generate and save an OTP to the database for a target email/phone ID.
+// If pendingValue is non-empty, the verified contact value swaps atomically on verification.
+func createPendingOTP(targetID string, targetType string, pendingValue string) (*models.ContactVerification, error) {
 	// First, invalidate any existing OTPs for this target
 	database.DB.Where("target_id = ? AND target_type = ?", targetID, targetType).Delete(&models.ContactVerification{})
 
 	code := generateOTPCode()
 	ver := models.ContactVerification{
-		ID:         uuid.New().String(),
-		TargetID:   targetID,
-		TargetType: targetType,
-		Code:       code,
-		ExpiresAt:  time.Now().Add(10 * time.Minute), // 10 min expiration
+		ID:           uuid.New().String(),
+		TargetID:     targetID,
+		TargetType:   targetType,
+		PendingValue: pendingValue,
+		Code:         code,
+		ExpiresAt:    time.Now().Add(10 * time.Minute), // 10 min expiration
 	}
 
 	if err := database.DB.Create(&ver).Error; err != nil {
 		return nil, err
 	}
 	return &ver, nil
+}
+
+func createOTP(targetID string, targetType string) (*models.ContactVerification, error) {
+	return createPendingOTP(targetID, targetType, "")
+}
+
+func latestPendingValue(targetID string, targetType string) string {
+	var ver models.ContactVerification
+	if err := database.DB.Where("target_id = ? AND target_type = ? AND pending_value != ?", targetID, targetType, "").
+		Order("created_at DESC").First(&ver).Error; err == nil {
+		return ver.PendingValue
+	}
+	return ""
 }
 
 // Send OTP via SMTP (or log to stdout in dev when SMTP_HOST is unset)
@@ -58,22 +77,86 @@ func sendEmailOTP(email string, code string) error {
 	return nil
 }
 
-// Send OTP via Twilio
+func isTwilioConfigured() bool {
+	return strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID")) != "" &&
+		strings.TrimSpace(os.Getenv("TWILIO_AUTH_TOKEN")) != "" &&
+		strings.TrimSpace(os.Getenv("TWILIO_FROM_NUMBER")) != ""
+}
+
+func isMockSMSPreviewEnabled() bool {
+	if isTwilioConfigured() {
+		return false
+	}
+	for _, key := range []string{"APP_ENV", "GO_ENV", "NODE_ENV"} {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv(key)), "production") {
+			return false
+		}
+	}
+	flag := strings.TrimSpace(strings.ToLower(os.Getenv("SMS_DEV_MOCK")))
+	if flag == "false" || flag == "0" {
+		return false
+	}
+	if flag == "true" || flag == "1" {
+		return true
+	}
+	pub := strings.ToLower(os.Getenv("API_PUBLIC_URL") + " " + frontendBaseURL())
+	return strings.Contains(pub, "localhost") || strings.Contains(pub, "127.0.0.1")
+}
+
+// Send OTP via Twilio Messages REST API when configured, or free mock logging in dev.
 func sendPhoneOTP(phone string, code string) error {
-	// TODO: implement Twilio SDK here when credentials are added
-	log.Printf("TWILIO not configured. Mocking SMS to %s with code %s\n", phone, code)
+	if !isTwilioConfigured() {
+		log.Printf("TWILIO not configured. Mocking SMS to %s with code %s\n", phone, code)
+		return nil
+	}
+
+	sid := strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID"))
+	token := strings.TrimSpace(os.Getenv("TWILIO_AUTH_TOKEN"))
+	from := strings.TrimSpace(os.Getenv("TWILIO_FROM_NUMBER"))
+
+	endpoint := fmt.Sprintf("https://api.twilio.com/2010-04-01/Accounts/%s/Messages.json", url.PathEscape(sid))
+	form := url.Values{
+		"To":   {phone},
+		"From": {from},
+		"Body": {fmt.Sprintf("Your Limitless Hoops verification code is: %s. It expires in 10 minutes.", code)},
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(sid, token)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("Failed to send SMS to %s: %v", phone, err)
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		log.Printf("Twilio SMS returned HTTP %d for %s", resp.StatusCode, phone)
+		return fmt.Errorf("twilio returned status %d", resp.StatusCode)
+	}
 	return nil
 }
 
-// Validate an OTP code
-func validateOTP(targetID string, targetType string, code string) bool {
+// validateOTPWithPending checks the OTP code without deleting until caller commits.
+func validateOTPWithPending(targetID string, targetType string, code string) (*models.ContactVerification, bool) {
 	var ver models.ContactVerification
 	err := database.DB.Where("target_id = ? AND target_type = ? AND code = ? AND expires_at > ?", targetID, targetType, code, time.Now()).First(&ver).Error
 	if err != nil {
+		return nil, false
+	}
+	return &ver, true
+}
+
+// Validate an OTP code (single-use)
+func validateOTP(targetID string, targetType string, code string) bool {
+	ver, ok := validateOTPWithPending(targetID, targetType, code)
+	if !ok {
 		return false
 	}
-
-	// Delete it after successful validation to prevent reuse
-	database.DB.Delete(&ver)
+	database.DB.Delete(ver)
 	return true
 }

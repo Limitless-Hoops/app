@@ -74,7 +74,7 @@ export function DisconnectSocialModal({
         </Alert>
 
         <p className="text-xs text-white/50">
-          Note: Disconnecting this provider does not delete any email addresses saved on your Limitless Hoops profile.
+          Note: Your primary email and phone remain on file, so you can always sign in with your primary email even after disconnecting {providerName}.
         </p>
       </div>
 

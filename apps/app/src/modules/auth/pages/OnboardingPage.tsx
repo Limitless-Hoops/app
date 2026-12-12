@@ -1,13 +1,21 @@
 import React, { useState } from "react";
-import { Alert, Button, Card, CardContent, FormField, PageShell } from "@lh/ui";
+import { Alert, Button, Card, CardContent, Checkbox, FormField, PageShell } from "@lh/ui";
 import { useNavigate } from "react-router-dom";
 import { formatPhone, normalizePhoneForAPI, getDateOfBirthMax } from "@lh/ui/utils";
 import { apiFetch, getAccessToken } from "@/lib/api";
 import { useAuth } from "@/modules/auth/contexts/auth-context";
+import { VerifyContactModal } from "@/modules/account/components/modals/VerifyContactModal";
 
 export default function OnboardingPage() {
   const navigate = useNavigate();
-  const { session, refreshHousehold, signOut } = useAuth();
+  const { session, refreshHousehold, loadSession, signOut } = useAuth();
+  const [pulledEmail] = useState(() => (session?.user?.email || "").trim().toLowerCase());
+  const [pulledPhone] = useState(
+    () =>
+      session?.user?.phones?.find((p) => p.is_primary)?.phone ??
+      session?.user?.phones?.[0]?.phone ??
+      "",
+  );
   // The route guard guarantees a session before this page mounts, so the
   // email/phone pre-fill happens once here in the lazy initializer.
   const [formData, setFormData] = useState(() => {
@@ -24,10 +32,21 @@ export default function OnboardingPage() {
     };
   });
 
+  const [keepPulledEmailAsSecondary, setKeepPulledEmailAsSecondary] = useState(false);
+  const [keepPulledPhoneAsSecondary, setKeepPulledPhoneAsSecondary] = useState(false);
+  const [verifyQueue, setVerifyQueue] = useState<
+    Array<{ id: string; value: string; type: "emails" | "phones"; devCode?: string; helperText: string }>
+  >([]);
+
   // Track validation errors natively in React to replace browser tooltips
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [apiError, setApiError] = useState("");
+
+  const normalizedInputEmail = formData.email.trim().toLowerCase();
+  const normalizedInputPhone = normalizePhoneForAPI(formData.phoneNumber);
+  const emailChangedFromPulled = Boolean(pulledEmail && normalizedInputEmail !== pulledEmail);
+  const phoneChangedFromPulled = Boolean(pulledPhone && normalizedInputPhone !== pulledPhone);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -38,6 +57,11 @@ export default function OnboardingPage() {
     }
 
     setFormData((prev) => ({ ...prev, [name]: parsedValue }));
+    if (name === "email" && parsedValue.trim().toLowerCase() === pulledEmail) {
+      setKeepPulledEmailAsSecondary(false);
+    } else if (name === "phoneNumber" && normalizePhoneForAPI(parsedValue) === pulledPhone) {
+      setKeepPulledPhoneAsSecondary(false);
+    }
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: "" }));
     }
@@ -66,6 +90,43 @@ export default function OnboardingPage() {
     return Object.keys(newErrors).length === 0;
   };
 
+  const submitHousehold = async () => {
+    setIsSubmitting(true);
+    setApiError("");
+
+    try {
+      const response = await apiFetch("/api/households", {
+        method: "POST",
+        body: JSON.stringify({
+          parent: {
+            first_name: formData.firstName,
+            last_name: formData.lastName,
+            email: formData.email,
+            phone: normalizedInputPhone,
+            dob: formData.dob,
+            keep_pulled_email_as_secondary: emailChangedFromPulled && keepPulledEmailAsSecondary,
+            keep_pulled_phone_as_secondary: phoneChangedFromPulled && keepPulledPhoneAsSecondary,
+          },
+          players: [],
+        }),
+      });
+
+      const resJson = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(resJson.error || "Failed to create household on the server");
+      }
+
+      await loadSession();
+      await refreshHousehold();
+      navigate("/dashboard");
+    } catch (err) {
+      console.error(err);
+      setApiError((err instanceof Error && err.message) || "Something went wrong. Please ensure the API is running.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validate()) return;
@@ -78,37 +139,70 @@ export default function OnboardingPage() {
         throw new Error("No active session. Please log in again.");
       }
 
-      const response = await apiFetch("/api/households", {
-        method: "POST",
-        body: JSON.stringify({
-          parent: {
-            first_name: formData.firstName,
-            last_name: formData.lastName,
-            email: formData.email,
-            phone: normalizePhoneForAPI(formData.phoneNumber),
-            dob: formData.dob,
-          },
-          players: [],
-        }),
-      });
+      const requiresEmailVerify = !pulledEmail || emailChangedFromPulled;
+      const requiresPhoneVerify = !pulledPhone || phoneChangedFromPulled;
 
-      if (!response.ok) {
-        let errMsg = "Failed to create household on the server";
-        try {
-          const resJson = await response.json();
-          if (resJson.error) errMsg = resJson.error;
-        } catch {
-          // Ignore JSON parsing errors
+      if (requiresEmailVerify || requiresPhoneVerify) {
+        const prepRes = await apiFetch("/api/households/onboarding/prepare", {
+          method: "POST",
+          body: JSON.stringify({
+            email: formData.email,
+            phone: normalizedInputPhone,
+            require_email_verify: requiresEmailVerify,
+            require_phone_verify: requiresPhoneVerify,
+          }),
+        });
+        const prepJson = await prepRes.json().catch(() => ({}));
+        if (!prepRes.ok) {
+          throw new Error(prepJson.error || "Failed to prepare contact verification");
         }
-        throw new Error(errMsg);
+
+        const queue: Array<{
+          id: string;
+          value: string;
+          type: "emails" | "phones";
+          devCode?: string;
+          helperText: string;
+        }> = [];
+        const hasEmailStep = Boolean(prepJson.verify_email?.id && prepJson.verify_email?.value);
+        const hasPhoneStep = Boolean(prepJson.verify_phone?.id && prepJson.verify_phone?.value);
+        const totalSteps = (hasEmailStep ? 1 : 0) + (hasPhoneStep ? 1 : 0);
+
+        if (hasEmailStep) {
+          queue.push({
+            id: String(prepJson.verify_email.id),
+            value: String(prepJson.verify_email.value),
+            type: "emails",
+            helperText:
+              totalSteps > 1
+                ? "Step 1 of 2: Verify your new primary email address before completing setup."
+                : "Verify your new primary email address to finish setup and keep your account recoverable.",
+          });
+        }
+        if (hasPhoneStep) {
+          queue.push({
+            id: String(prepJson.verify_phone.id),
+            value: String(prepJson.verify_phone.value),
+            type: "phones",
+            devCode: prepJson.verify_phone.dev_code ? String(prepJson.verify_phone.dev_code) : undefined,
+            helperText:
+              totalSteps > 1
+                ? "Step 2 of 2: Verify your phone number before completing setup."
+                : "Verify your phone number to finish setup.",
+          });
+        }
+
+        if (queue.length > 0) {
+          setVerifyQueue(queue);
+          setIsSubmitting(false);
+          return;
+        }
       }
 
-      await refreshHousehold();
-      navigate("/dashboard");
+      await submitHousehold();
     } catch (err) {
       console.error(err);
       setApiError((err instanceof Error && err.message) || "Something went wrong. Please ensure the API is running.");
-    } finally {
       setIsSubmitting(false);
     }
   };
@@ -148,32 +242,63 @@ export default function OnboardingPage() {
               />
             </div>
 
-            <FormField
-              label="Email Address"
-              name="email"
-              type="email"
-              value={formData.email}
-              onChange={handleChange}
-              placeholder="parent@example.com"
-              error={errors.email}
-              disabled={!!session?.user?.email}
-              className="h-14 text-base"
-            />
-
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+            <div className="space-y-2">
               <FormField
-                label="Phone Number"
-                labelExtra="Required for SMS"
-                name="phoneNumber"
-                type="tel"
-                prefixText="+1"
-                value={formData.phoneNumber}
+                label="Email Address"
+                labelExtra="Primary login"
+                name="email"
+                type="email"
+                value={formData.email}
                 onChange={handleChange}
-                placeholder="(555) 000-0000"
-                error={errors.phoneNumber}
-                disabled={(session?.user?.phones?.length ?? 0) > 0}
+                placeholder="parent@example.com"
+                error={errors.email}
                 className="h-14 text-base"
               />
+              {(!pulledEmail || emailChangedFromPulled) && (
+                <p className="text-xs text-white/50">
+                  Because you entered a new email address, we will ask you to verify it with a 6-digit code before completing setup.
+                </p>
+              )}
+              {emailChangedFromPulled && (
+                <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
+                  <Checkbox
+                    checked={keepPulledEmailAsSecondary}
+                    onChange={(e) => setKeepPulledEmailAsSecondary(e.target.checked)}
+                    label={`Add ${pulledEmail} as a secondary contact for notifications`}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <div className="space-y-2">
+                <FormField
+                  label="Phone Number"
+                  labelExtra="Primary contact"
+                  name="phoneNumber"
+                  type="tel"
+                  prefixText="+1"
+                  value={formData.phoneNumber}
+                  onChange={handleChange}
+                  placeholder="(555) 000-0000"
+                  error={errors.phoneNumber}
+                  className="h-14 text-base"
+                />
+                {(!pulledPhone || phoneChangedFromPulled) && (
+                  <p className="text-xs text-white/50">
+                    Because this phone number isn&apos;t yet verified, we will verify it before completing setup.
+                  </p>
+                )}
+                {phoneChangedFromPulled && (
+                  <div className="rounded-lg border border-white/10 bg-white/5 px-3 py-2">
+                    <Checkbox
+                      checked={keepPulledPhoneAsSecondary}
+                      onChange={(e) => setKeepPulledPhoneAsSecondary(e.target.checked)}
+                      label={`Add ${formatPhone(pulledPhone)} as a secondary contact`}
+                    />
+                  </div>
+                )}
+              </div>
 
               <FormField
                 label="Date of Birth"
@@ -209,6 +334,29 @@ export default function OnboardingPage() {
           </form>
         </CardContent>
       </Card>
+
+      {verifyQueue.length > 0 && (
+        <VerifyContactModal
+          isOpen
+          contactId={verifyQueue[0].id}
+          contactValue={verifyQueue[0].value}
+          contactType={verifyQueue[0].type}
+          helperText={verifyQueue[0].helperText}
+          devCode={verifyQueue[0].devCode}
+          onSuccess={() => {
+            const remaining = verifyQueue.slice(1);
+            setVerifyQueue(remaining);
+            if (remaining.length === 0) {
+              void submitHousehold();
+            }
+          }}
+          onClose={(completed) => {
+            if (!completed) {
+              setVerifyQueue([]);
+            }
+          }}
+        />
+      )}
     </PageShell>
   );
 }

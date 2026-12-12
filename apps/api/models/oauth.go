@@ -6,7 +6,7 @@ import (
 )
 
 // ConnectedAccount represents a linked third-party identity/service account
-// (Google, Facebook, Apple, Microsoft, X, etc.). OAuth tokens are stored
+// (Google, Facebook, Apple, X, etc.). OAuth tokens are stored
 // encrypted at rest and never serialized in API responses.
 type ConnectedAccount struct {
 	ID              string     `gorm:"primaryKey;type:varchar(255)" json:"id"`

@@ -18,10 +18,10 @@ import (
 func TestRegistryAndAuthURLs(t *testing.T) {
 	r := NewDefaultRegistry()
 	infos := r.ListInfo()
-	if len(infos) != 5 {
-		t.Fatalf("expected 5 providers, got %d", len(infos))
+	if len(infos) != 4 {
+		t.Fatalf("expected 4 providers, got %d", len(infos))
 	}
-	wantOrder := []string{ProviderFacebook, ProviderX, ProviderMicrosoft, ProviderApple, ProviderGoogle}
+	wantOrder := []string{ProviderFacebook, ProviderX, ProviderApple, ProviderGoogle}
 	for i, want := range wantOrder {
 		if infos[i].ID != want {
 			t.Fatalf("index %d: want %q, got %q", i, want, infos[i].ID)
@@ -143,24 +143,9 @@ func TestXAdapterExchangeAndEmailLessProfile(t *testing.T) {
 	}
 }
 
-func TestMicrosoftAndFacebookExchange(t *testing.T) {
+func TestFacebookExchange(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/ms/token":
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"access_token":  "ms-at",
-				"refresh_token": "ms-rt",
-				"expires_in":    3600,
-			})
-		case "/ms/me":
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"id":                "ms-user-1",
-				"displayName":       "Alex Coach",
-				"givenName":         "Alex",
-				"surname":           "Coach",
-				"mail":              "Alex.Coach@Outlook.com",
-				"userPrincipalName": "alex.coach@outlook.com",
-			})
 		case "/fb/token":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"access_token": "fb-at",
@@ -179,20 +164,6 @@ func TestMicrosoftAndFacebookExchange(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-
-	ms := &MicrosoftAdapter{
-		clientID:     "ms-id",
-		clientSecret: "ms-sec",
-		tokenURL:     srv.URL + "/ms/token",
-		userInfoURL:  srv.URL + "/ms/me",
-	}
-	_, msProf, err := ms.ExchangeCode(context.Background(), "c", "v", "http://localhost:3000/cb", nil)
-	if err != nil {
-		t.Fatalf("Microsoft ExchangeCode failed: %v", err)
-	}
-	if msProf.Email != "alex.coach@outlook.com" || !msProf.EmailVerified || msProf.FirstName != "Alex" {
-		t.Fatalf("unexpected Microsoft profile: %+v", msProf)
-	}
 
 	fb := &FacebookAdapter{
 		clientID:     "fb-id",

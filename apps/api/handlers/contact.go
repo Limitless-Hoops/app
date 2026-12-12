@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"regexp"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -137,11 +137,6 @@ func DeleteEmail(c *fiber.Ctx) error {
 	if target.IsPrimary {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot delete the primary email"})
 	}
-	if target.SourceProvider != "manual" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Provider-sourced emails can only be removed by disconnecting the provider",
-		})
-	}
 
 	// Guard: must not be the only email
 	var count int64
@@ -150,6 +145,8 @@ func DeleteEmail(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot delete the only email on the account"})
 	}
 
+	database.DB.Where("target_id = ? AND target_type = ?", target.ID, "email").Delete(&models.NotificationPreference{})
+	database.DB.Where("target_id = ? AND target_type = ?", target.ID, "email").Delete(&models.ContactVerification{})
 	if err := database.DB.Delete(&target).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to delete email"})
 	}
@@ -240,6 +237,7 @@ func AddPhone(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
+	req.Phone = normalizePhone(req.Phone)
 	if req.Phone == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "phone is required"})
 	}
@@ -263,10 +261,14 @@ func AddPhone(c *fiber.Ctx) error {
 		if sendErr := sendPhoneOTP(existing.Phone, otp.Code); sendErr != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send SMS."})
 		}
-		return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		resp := fiber.Map{
 			"message": "Verification code resent.",
 			"phone":   existing,
-		})
+		}
+		if isMockSMSPreviewEnabled() {
+			resp["dev_sms_code"] = otp.Code
+		}
+		return c.Status(fiber.StatusOK).JSON(resp)
 	}
 
 	newPhone := models.UserPhone{
@@ -300,10 +302,14 @@ func AddPhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send SMS."})
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"message": "Phone added. Verification required before it can be used for login.",
+	resp := fiber.Map{
+		"message": "Phone added. Verification required.",
 		"phone":   newPhone,
-	})
+	}
+	if isMockSMSPreviewEnabled() {
+		resp["dev_sms_code"] = otp.Code
+	}
+	return c.Status(fiber.StatusCreated).JSON(resp)
 }
 
 func DeletePhone(c *fiber.Ctx) error {
@@ -330,6 +336,8 @@ func DeletePhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot delete the only phone on the account"})
 	}
 
+	database.DB.Where("target_id = ? AND target_type = ?", target.ID, "phone").Delete(&models.NotificationPreference{})
+	database.DB.Where("target_id = ? AND target_type = ?", target.ID, "phone").Delete(&models.ContactVerification{})
 	if err := database.DB.Delete(&target).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to delete phone"})
 	}
@@ -389,7 +397,6 @@ type VerifyCodeRequest struct {
 }
 
 func VerifyEmail(c *fiber.Ctx) error {
-
 	userID, err := resolveUserID(c)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
@@ -401,18 +408,60 @@ func VerifyEmail(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
 
-	if !validateOTP(id, "email", req.Code) {
+	ver, ok := validateOTPWithPending(id, "email", strings.TrimSpace(req.Code))
+	if !ok {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid or expired verification code."})
 	}
 
-	if err := database.DB.Model(&models.UserEmail{}).Where("id = ? AND user_id = ?", id, userID).Update("is_verified", true).Error; err != nil {
+	var target models.UserEmail
+	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
+			return fiber.NewError(fiber.StatusNotFound, "Email record not found")
+		}
+
+		if ver.PendingValue != "" {
+			nextEmail := normalizeEmail(ver.PendingValue)
+			var sameUser models.UserEmail
+			if err := tx.First(&sameUser, "LOWER(email) = ? AND user_id = ? AND id != ?", nextEmail, userID, target.ID).Error; err == nil {
+				return fiber.NewError(fiber.StatusConflict, "This email is already on your account")
+			}
+			if target.IsPrimary {
+				var primaryConflict models.UserEmail
+				if err := tx.First(&primaryConflict, "LOWER(email) = ? AND is_primary = ? AND user_id != ?", nextEmail, true, userID).Error; err == nil {
+					return fiber.NewError(fiber.StatusConflict, "This email is already the primary email on another account")
+				}
+			}
+			if err := tx.Model(&target).Updates(map[string]interface{}{
+				"email":           nextEmail,
+				"is_verified":     true,
+				"source_provider": "manual",
+			}).Error; err != nil {
+				return err
+			}
+			target.Email = nextEmail
+			target.SourceProvider = "manual"
+		} else {
+			if err := tx.Model(&target).Update("is_verified", true).Error; err != nil {
+				return err
+			}
+		}
+		target.IsVerified = true
+		return tx.Delete(ver).Error
+	})
+	if txErr != nil {
+		if fe, ok := txErr.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify email"})
 	}
-	return c.JSON(fiber.Map{"message": "Email verified successfully"})
+
+	return c.JSON(fiber.Map{
+		"message": "Email verified successfully",
+		"email":   target,
+	})
 }
 
 func ResendEmailVerification(c *fiber.Ctx) error {
-
 	userID, err := resolveUserID(c)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
@@ -424,12 +473,18 @@ func ResendEmailVerification(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Email not found"})
 	}
 
+	pending := latestPendingValue(target.ID, "email")
+	recipient := target.Email
+	if pending != "" {
+		recipient = pending
+	}
+
 	// Trigger email verification OTP via SMTP
-	otp, err := createOTP(target.ID, "email")
+	otp, err := createPendingOTP(target.ID, "email", pending)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate OTP"})
 	}
-	if sendErr := sendEmailOTP(target.Email, otp.Code); sendErr != nil {
+	if sendErr := sendEmailOTP(recipient, otp.Code); sendErr != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send email. Check API logs or SMTP configuration."})
 	}
 
@@ -437,7 +492,6 @@ func ResendEmailVerification(c *fiber.Ctx) error {
 }
 
 func VerifyPhone(c *fiber.Ctx) error {
-
 	userID, err := resolveUserID(c)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
@@ -449,18 +503,58 @@ func VerifyPhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
 
-	if !validateOTP(id, "phone", req.Code) {
+	ver, ok := validateOTPWithPending(id, "phone", strings.TrimSpace(req.Code))
+	if !ok {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid or expired verification code."})
 	}
 
-	if err := database.DB.Model(&models.UserPhone{}).Where("id = ? AND user_id = ?", id, userID).Update("is_verified", true).Error; err != nil {
+	var target models.UserPhone
+	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
+			return fiber.NewError(fiber.StatusNotFound, "Phone record not found")
+		}
+
+		if ver.PendingValue != "" {
+			nextPhone := normalizePhone(ver.PendingValue)
+			var sameUser models.UserPhone
+			if err := tx.First(&sameUser, "phone = ? AND user_id = ? AND id != ?", nextPhone, userID, target.ID).Error; err == nil {
+				return fiber.NewError(fiber.StatusConflict, "This phone number is already on your account")
+			}
+			if target.IsPrimary {
+				var primaryConflict models.UserPhone
+				if err := tx.First(&primaryConflict, "phone = ? AND is_primary = ? AND user_id != ?", nextPhone, true, userID).Error; err == nil {
+					return fiber.NewError(fiber.StatusConflict, "This phone number is already the primary phone on another account")
+				}
+			}
+			if err := tx.Model(&target).Updates(map[string]interface{}{
+				"phone":       nextPhone,
+				"is_verified": true,
+			}).Error; err != nil {
+				return err
+			}
+			target.Phone = nextPhone
+		} else {
+			if err := tx.Model(&target).Update("is_verified", true).Error; err != nil {
+				return err
+			}
+		}
+		target.IsVerified = true
+		return tx.Delete(ver).Error
+	})
+	if txErr != nil {
+		if fe, ok := txErr.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify phone"})
 	}
-	return c.JSON(fiber.Map{"message": "Phone verified successfully"})
+
+	return c.JSON(fiber.Map{
+		"message": "Phone verified successfully",
+		"phone":   target,
+	})
 }
 
 func ResendPhoneVerification(c *fiber.Ctx) error {
-
 	userID, err := resolveUserID(c)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
@@ -472,16 +566,26 @@ func ResendPhoneVerification(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Phone not found"})
 	}
 
-	// Trigger Twilio SMS OTP
-	otp, err := createOTP(target.ID, "phone")
+	pending := latestPendingValue(target.ID, "phone")
+	recipient := target.Phone
+	if pending != "" {
+		recipient = pending
+	}
+
+	// Trigger SMS OTP (Twilio when configured, or free mock in local dev)
+	otp, err := createPendingOTP(target.ID, "phone", pending)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate OTP"})
 	}
-	if sendErr := sendPhoneOTP(target.Phone, otp.Code); sendErr != nil {
+	if sendErr := sendPhoneOTP(recipient, otp.Code); sendErr != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send SMS."})
 	}
 
-	return c.JSON(fiber.Map{"message": "Verification code resent"})
+	resp := fiber.Map{"message": "Verification code resent"}
+	if isMockSMSPreviewEnabled() {
+		resp["dev_sms_code"] = otp.Code
+	}
+	return c.JSON(resp)
 }
 
 // --- UPDATE HANDLERS ---
@@ -505,6 +609,10 @@ func UpdateEmail(c *fiber.Ctx) error {
 	}
 
 	nextEmail := normalizeEmail(req.Value)
+	if nextEmail == "" || !strings.Contains(nextEmail, "@") || !strings.Contains(nextEmail, ".") {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Valid email address is required"})
+	}
+
 	if email.Email != nextEmail {
 		// Prevent duplicates on the same user account.
 		var sameUser models.UserEmail
@@ -519,10 +627,38 @@ func UpdateEmail(c *fiber.Ctx) error {
 			}
 		}
 
+		// Protect verified or primary emails with verify-before-replace so a typo never locks out the account.
+		if email.IsPrimary || email.IsVerified {
+			otp, otpErr := createPendingOTP(email.ID, "email", nextEmail)
+			if otpErr != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate verification code"})
+			}
+			if sendErr := sendEmailOTP(nextEmail, otp.Code); sendErr != nil {
+				database.DB.Delete(otp)
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send verification code"})
+			}
+			return c.JSON(fiber.Map{
+				"id":                    email.ID,
+				"user_id":               email.UserID,
+				"email":                 email.Email,
+				"is_primary":            email.IsPrimary,
+				"is_verified":           email.IsVerified,
+				"source_provider":       email.SourceProvider,
+				"label":                 email.Label,
+				"created_at":            email.CreatedAt,
+				"pending_value":         nextEmail,
+				"verification_required": true,
+			})
+		}
+
 		email.Email = nextEmail
 		email.IsVerified = false
+		email.SourceProvider = "manual"
 		if err := database.DB.Save(&email).Error; err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update email"})
+		}
+		if otp, otpErr := createOTP(email.ID, "email"); otpErr == nil {
+			_ = sendEmailOTP(email.Email, otp.Code)
 		}
 	}
 
@@ -543,13 +679,9 @@ func UpdatePhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Phone not found"})
 	}
 
-	// Normalize phone for comparison and storage
-	normalizedPhone := req.Value
-	digits := regexp.MustCompile(`\D`).ReplaceAllString(normalizedPhone, "")
-	if len(digits) == 10 {
-		normalizedPhone = "+1" + digits
-	} else if len(digits) == 11 && digits[0] == '1' {
-		normalizedPhone = "+" + digits
+	normalizedPhone := normalizePhone(req.Value)
+	if normalizedPhone == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Valid phone number is required"})
 	}
 
 	if phone.Phone != normalizedPhone {
@@ -564,10 +696,51 @@ func UpdatePhone(c *fiber.Ctx) error {
 			}
 		}
 
+		if phone.IsPrimary || phone.IsVerified {
+			otp, otpErr := createPendingOTP(phone.ID, "phone", normalizedPhone)
+			if otpErr != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate verification code"})
+			}
+			if sendErr := sendPhoneOTP(normalizedPhone, otp.Code); sendErr != nil {
+				database.DB.Delete(otp)
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send SMS."})
+			}
+			resp := fiber.Map{
+				"id":                    phone.ID,
+				"user_id":               phone.UserID,
+				"phone":                 phone.Phone,
+				"is_primary":            phone.IsPrimary,
+				"is_verified":           phone.IsVerified,
+				"label":                 phone.Label,
+				"created_at":            phone.CreatedAt,
+				"pending_value":         normalizedPhone,
+				"verification_required": true,
+			}
+			if isMockSMSPreviewEnabled() {
+				resp["dev_sms_code"] = otp.Code
+			}
+			return c.JSON(resp)
+		}
+
 		phone.Phone = normalizedPhone
 		phone.IsVerified = false
 		if err := database.DB.Save(&phone).Error; err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update phone"})
+		}
+		if otp, otpErr := createOTP(phone.ID, "phone"); otpErr == nil {
+			_ = sendPhoneOTP(phone.Phone, otp.Code)
+			if isMockSMSPreviewEnabled() {
+				return c.JSON(fiber.Map{
+					"id":           phone.ID,
+					"user_id":      phone.UserID,
+					"phone":        phone.Phone,
+					"is_primary":   phone.IsPrimary,
+					"is_verified":  phone.IsVerified,
+					"label":        phone.Label,
+					"created_at":   phone.CreatedAt,
+					"dev_sms_code": otp.Code,
+				})
+			}
 		}
 	}
 

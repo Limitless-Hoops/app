@@ -18,7 +18,7 @@ const REFRESH_TOKEN_KEY="lh.auth.rt";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-export type OAuthProviderId = "google" | "facebook" | "apple" | "microsoft" | "x";
+export type OAuthProviderId = "google" | "facebook" | "apple" | "x";
 
 export interface OAuthProviderInfo {
   id: OAuthProviderId;
@@ -45,6 +45,7 @@ export interface ConnectedAccount {
 }
 
 export interface LinkResult {
+  link_code?: string;
   connection: ConnectedAccount;
   suggested_email?: string;
   suggested_email_verified?: boolean;
@@ -318,9 +319,21 @@ export async function fetchOAuthLinkResult(
   }
 }
 
+export async function dismissOAuthLinkResult(code?: string): Promise<void> {
+  if (!code) return;
+  try {
+    await apiFetch("/api/users/me/connections/link-result/dismiss", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+  } catch {
+    // Best-effort cleanup; codes expire automatically after 5 minutes.
+  }
+}
+
 export async function acceptConnectionContact(
   connectionId: string,
-  payload: { add_email?: boolean; add_phone?: boolean },
+  payload: { add_email?: boolean; add_phone?: boolean; link_code?: string },
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const res = await apiFetch(`/api/users/me/connections/${encodeURIComponent(connectionId)}/accept-contact`, {

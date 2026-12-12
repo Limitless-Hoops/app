@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Alert, Button, Checkbox, Dialog } from "@lh/ui";
-import { acceptConnectionContact, type LinkResult } from "@/lib/api";
+import { acceptConnectionContact, dismissOAuthLinkResult, type LinkResult } from "@/lib/api";
 
 interface SecondaryContactModalProps {
   isOpen: boolean;
@@ -15,22 +15,48 @@ export function SecondaryContactModal({
   onClose,
   onSuccess,
 }: SecondaryContactModalProps) {
+  if (!linkResult) return null;
+  return (
+    <SecondaryContactModalInner
+      key={`${linkResult.connection.id}:${linkResult.link_code ?? ""}`}
+      isOpen={isOpen}
+      linkResult={linkResult}
+      onClose={onClose}
+      onSuccess={onSuccess}
+    />
+  );
+}
+
+function SecondaryContactModalInner({
+  isOpen,
+  linkResult,
+  onClose,
+  onSuccess,
+}: {
+  isOpen: boolean;
+  linkResult: LinkResult;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
   const [addEmail, setAddEmail] = useState(true);
   const [addPhone, setAddPhone] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  if (!linkResult) return null;
-
-  const { connection, suggested_email, suggested_email_verified, suggested_phone } = linkResult;
+  const { connection, suggested_email, suggested_email_verified, suggested_phone, link_code } = linkResult;
   const providerLabel =
     connection.provider.charAt(0).toUpperCase() + connection.provider.slice(1);
+
+  const handleDismiss = async () => {
+    await dismissOAuthLinkResult(link_code);
+    onClose();
+  };
 
   const handleConfirm = async () => {
     const wantsEmail = Boolean(suggested_email && addEmail);
     const wantsPhone = Boolean(suggested_phone && addPhone);
     if (!wantsEmail && !wantsPhone) {
-      onClose();
+      await handleDismiss();
       return;
     }
 
@@ -39,6 +65,7 @@ export function SecondaryContactModal({
     const res = await acceptConnectionContact(connection.id, {
       add_email: wantsEmail,
       add_phone: wantsPhone,
+      link_code,
     });
     setSubmitting(false);
 
@@ -54,7 +81,7 @@ export function SecondaryContactModal({
   return (
     <Dialog
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleDismiss}
       title={`${providerLabel} Connected`}
       description={`Would you like to save the contact information from ${providerLabel} as a secondary contact on your Limitless Hoops account?`}
     >
@@ -95,7 +122,7 @@ export function SecondaryContactModal({
       </div>
 
       <div className="mt-8 flex justify-end gap-3">
-        <Button variant="ghost" onClick={onClose} disabled={submitting} className="text-white hover:bg-white/10">
+        <Button variant="ghost" onClick={handleDismiss} disabled={submitting} className="text-white hover:bg-white/10">
           Skip
         </Button>
         <Button onClick={handleConfirm} disabled={submitting || (!addEmail && !addPhone)}>

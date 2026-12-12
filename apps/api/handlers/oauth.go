@@ -300,6 +300,21 @@ func finishOAuthLink(c *fiber.Ctx, st models.OAuthState, adapter oauth.Adapter, 
 	return c.Redirect(target, fiber.StatusFound)
 }
 
+func oauthProviderLabel(provider string) string {
+	switch provider {
+	case "google":
+		return "Google"
+	case "facebook":
+		return "Facebook"
+	case "apple":
+		return "Apple"
+	case "x":
+		return "X"
+	default:
+		return provider
+	}
+}
+
 func resolveOrCreateOAuthUser(provider string, st models.OAuthState, bundle oauth.TokenBundle, profile oauth.ProviderProfile) (models.User, models.ConnectedAccount, bool, error) {
 	var user models.User
 	var conn models.ConnectedAccount
@@ -317,7 +332,7 @@ func resolveOrCreateOAuthUser(provider string, st models.OAuthState, bundle oaut
 
 	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
 		// 1. Existing connected account for this exact (provider, provider_user_id)
-		if err := tx.Where("provider = ? AND provider_user_id = ?", provider, profile.ProviderUserID).First(&conn).Error; err == nil {
+		if err := tx.Where("provider = ? AND provider_user_id = ? AND status != ?", provider, profile.ProviderUserID, "revoked").First(&conn).Error; err == nil {
 			if err := tx.First(&user, "id = ?", conn.UserID).Error; err != nil {
 				return err
 			}
@@ -431,7 +446,7 @@ func linkOAuthAccountToUser(userID, provider string, st models.OAuthState, bundl
 		var existing models.ConnectedAccount
 		if err := tx.Where("provider = ? AND provider_user_id = ?", provider, profile.ProviderUserID).First(&existing).Error; err == nil {
 			if existing.UserID != userID && existing.Status != "revoked" {
-				return fmt.Errorf("this %s account is already connected to another Limitless Hoops account", provider)
+				return fmt.Errorf("This %s account is already linked to another Limitless Hoops account. Please unlink it from that account before linking it here or using it to create a new account.", oauthProviderLabel(provider))
 			}
 			existing.UserID = userID
 			if err := updateConnectedAccountTokens(tx, &existing, st, bundle, profile, encAccess, encRefresh, now); err != nil {
@@ -649,9 +664,10 @@ func loadConnectionsForUser(userID string) []models.ConnectedAccountSummary {
 }
 
 // GetLinkResult handles GET /api/users/me/connections/link-result (protected).
-// Consumes the link_code from a provider-linking redirect and returns any new
-// email or phone surfaced by that provider so the UI can prompt the user before
-// adding it as a secondary contact.
+// Returns any new email or phone surfaced by a recently linked provider so the UI
+// can prompt the user before adding it as a secondary contact. Reads are idempotent
+// while unexpired so React StrictMode double-mounts never drop the prompt; callers
+// mark the code consumed via DismissLinkResult or AcceptConnectionContact.
 func GetLinkResult(c *fiber.Ctx) error {
 	userID, err := resolveUserID(c)
 	if err != nil {
@@ -669,7 +685,9 @@ func GetLinkResult(c *fiber.Ctx) error {
 	if rec.Mode != "link" && rec.Mode != "upgrade" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid link code"})
 	}
-	database.DB.Model(&rec).UpdateColumn("consumed", true)
+	if time.Now().After(rec.ExpiresAt) {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Link confirmation expired or not found"})
+	}
 
 	var conn models.ConnectedAccount
 	if err := database.DB.First(&conn, "id = ? AND user_id = ?", rec.ConnectionID, userID).Error; err != nil {
@@ -677,11 +695,37 @@ func GetLinkResult(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
+		"link_code":                rec.Code,
 		"connection":               conn.ToSummary(),
 		"suggested_email":          rec.SuggestedEmail,
 		"suggested_email_verified": rec.SuggestedEmailVerified,
 		"suggested_phone":          rec.SuggestedPhone,
 	})
+}
+
+// DismissLinkResult handles POST /api/users/me/connections/link-result/dismiss (protected).
+// Marks a link_code as consumed once the user completes or dismisses the secondary contact prompt.
+func DismissLinkResult(c *fiber.Ctx) error {
+	userID, err := resolveUserID(c)
+	if err != nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+	code := strings.TrimSpace(req.Code)
+	if code == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "code is required"})
+	}
+
+	database.DB.Model(&models.OAuthExchangeCode{}).
+		Where("code = ? AND user_id = ?", code, userID).
+		UpdateColumn("consumed", true)
+
+	return c.JSON(fiber.Map{"ok": true})
 }
 
 // AcceptConnectionContact handles POST /api/users/me/connections/:id/accept-contact (protected).
@@ -700,8 +744,9 @@ func AcceptConnectionContact(c *fiber.Ctx) error {
 	}
 
 	var req struct {
-		AddEmail bool `json:"add_email"`
-		AddPhone bool `json:"add_phone"`
+		AddEmail bool   `json:"add_email"`
+		AddPhone bool   `json:"add_phone"`
+		LinkCode string `json:"link_code"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
@@ -778,6 +823,12 @@ func AcceptConnectionContact(c *fiber.Ctx) error {
 	})
 	if txErr != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to add secondary contact"})
+	}
+
+	if code := strings.TrimSpace(req.LinkCode); code != "" {
+		database.DB.Model(&models.OAuthExchangeCode{}).
+			Where("code = ? AND user_id = ?", code, userID).
+			UpdateColumn("consumed", true)
 	}
 
 	return c.JSON(fiber.Map{

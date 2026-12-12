@@ -19,6 +19,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   API_BASE,
   apiFetch,
+  dismissOAuthLinkResult,
   fetchMyConnections,
   fetchOAuthLinkResult,
   fetchOAuthProviders,
@@ -75,7 +76,6 @@ interface UserPhone {
 const PROVIDER_LIST: Array<{ id: OAuthProviderId; label: string }> = [
   { id: "facebook", label: "Facebook" },
   { id: "x", label: "X" },
-  { id: "microsoft", label: "Microsoft" },
   { id: "apple", label: "Apple" },
   { id: "google", label: "Google" },
 ];
@@ -86,6 +86,14 @@ const CAPABILITY_LABELS: Record<string, string> = {
   social_post: "Social Share",
   calendar_sync: "Calendar",
 };
+
+function ProviderIconBadge({ provider }: { provider: OAuthProviderId }) {
+  return (
+    <div className="bg-white p-1.5 rounded-full flex items-center justify-center w-8 h-8 shrink-0 text-black">
+      <OAuthProviderIcon provider={provider} className="h-5 w-5" />
+    </div>
+  );
+}
 
 interface NotificationPreference {
   id: string;
@@ -258,7 +266,13 @@ function SecurityTab({
   } | null>(null);
 
   // Verify modal state
-  const [verifyContact, setVerifyContact] = useState<{ id: string, value: string, type: "emails" | "phones" } | null>(null);
+  const [verifyContact, setVerifyContact] = useState<{
+    id: string;
+    value: string;
+    type: "emails" | "phones";
+    helperText?: string;
+    devCode?: string;
+  } | null>(null);
 
   const authHeader: Record<string, string> = session?.access_token
     ? { Authorization: `Bearer ${session.access_token}` }
@@ -300,8 +314,12 @@ function SecurityTab({
       onClearLinkCode();
       fetchContacts();
       loadSession();
-      if (res.ok && (res.data.suggested_email || res.data.suggested_phone)) {
-        setPendingLinkResult(res.data);
+      if (res.ok) {
+        if (res.data.suggested_email || res.data.suggested_phone) {
+          setPendingLinkResult(res.data);
+        } else {
+          dismissOAuthLinkResult(res.data.link_code ?? linkCode);
+        }
       }
     });
     return () => {
@@ -326,40 +344,94 @@ function SecurityTab({
   };
 
   const handleSaveEmailEdit = async (id: string) => {
-    if (!editEmailValue.trim()) return;
+    const trimmed = editEmailValue.trim();
+    if (!trimmed) return;
+    setContactActionError("");
+    if (!isValidEmail(trimmed)) {
+      setContactActionError("Please enter a valid email address.");
+      return;
+    }
     try {
       const res = await fetch(`${API_BASE}/api/users/me/emails/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", ...authHeader },
-        body: JSON.stringify({ value: editEmailValue })
+        body: JSON.stringify({ value: trimmed }),
       });
-      if (res.ok) {
-        setEditingEmailId(null);
-        fetchContacts();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setContactActionError(data.error || "Failed to update email address.");
+        return;
       }
-    } catch (err) { console.error(err); }
+      setEditingEmailId(null);
+      await fetchContacts();
+      await loadSession();
+      if (data.id && (data.verification_required || !data.is_verified)) {
+        setVerifyContact({
+          id: data.id,
+          value: data.pending_value || data.email || trimmed,
+          type: "emails",
+          helperText: data.verification_required
+            ? "Verify this new email address to apply the change. Your current email stays active until verified."
+            : undefined,
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      setContactActionError("A network error occurred while saving your email.");
+    }
   };
 
   const handleSavePhoneEdit = async (id: string) => {
-    if (!editPhoneValue.trim()) return;
+    const trimmed = editPhoneValue.trim();
+    if (!trimmed) return;
+    setContactActionError("");
+    if (!isValidPhone(trimmed)) {
+      setContactActionError("Please enter a valid 10-digit phone number.");
+      return;
+    }
     try {
+      const normalized = normalizePhoneForAPI(trimmed);
       const res = await fetch(`${API_BASE}/api/users/me/phones/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", ...authHeader },
-        body: JSON.stringify({ value: editPhoneValue })
+        body: JSON.stringify({ value: normalized }),
       });
-      if (res.ok) {
-        setEditingPhoneId(null);
-        fetchContacts();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setContactActionError(data.error || "Failed to update phone number.");
+        return;
       }
-    } catch (err) { console.error(err); }
+      setEditingPhoneId(null);
+      await fetchContacts();
+      await loadSession();
+      if (data.id && (data.verification_required || !data.is_verified)) {
+        setVerifyContact({
+          id: data.id,
+          value: data.pending_value || data.phone || normalized,
+          type: "phones",
+          helperText: data.verification_required
+            ? "Verify this new phone number to apply the change. Your current phone stays active until verified."
+            : undefined,
+          devCode: typeof data.dev_sms_code === "string" ? data.dev_sms_code : undefined,
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      setContactActionError("A network error occurred while saving your phone number.");
+    }
   };
   const handleRemoveEmail = async (id: string) => {
+    setContactActionError("");
     const res = await fetch(`${API_BASE}/api/users/me/emails/${id}`, {
       method: "DELETE",
       headers: authHeader,
     });
-    if (res.ok) setEmails((prev) => prev.filter((e) => e.id !== id));
+    if (res.ok) {
+      setEmails((prev) => prev.filter((e) => e.id !== id));
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setContactActionError(data.error || "Failed to remove email address.");
+    }
   };
 
   const handleAddEmail = async () => {
@@ -422,11 +494,17 @@ function SecurityTab({
   };
 
   const handleRemovePhone = async (id: string) => {
+    setContactActionError("");
     const res = await fetch(`${API_BASE}/api/users/me/phones/${id}`, {
       method: "DELETE",
       headers: authHeader,
     });
-    if (res.ok) setPhones((prev) => prev.filter((p) => p.id !== id));
+    if (res.ok) {
+      setPhones((prev) => prev.filter((p) => p.id !== id));
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setContactActionError(data.error || "Failed to remove phone number.");
+    }
   };
 
   const handleAddPhone = async () => {
@@ -446,7 +524,12 @@ function SecurityTab({
         
         // Auto-open modal for the newly added phone
         if (data.phone?.id) {
-          setVerifyContact({ id: data.phone.id, value: newPhone, type: "phones" });
+          setVerifyContact({
+            id: data.phone.id,
+            value: data.phone.phone || newPhone,
+            type: "phones",
+            devCode: typeof data.dev_sms_code === "string" ? data.dev_sms_code : undefined,
+          });
         }
         setNewPhone("");
       } else {
@@ -483,33 +566,29 @@ function SecurityTab({
 
         {/* ── Email Addresses ── */}
         <div className="space-y-4">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80 border-b border-white/10 pb-2">
-            Email Addresses
-          </h3>
+          <div className="border-b border-white/10 pb-2">
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80">
+              Email Addresses
+            </h3>
+            <p className="text-xs text-white/45 mt-1">
+              Your primary email is your core sign-in address. Secondary emails are for additional notifications and cannot be used to log in to this account.
+            </p>
+          </div>
 
           {contactsLoading ? (
             <p className="text-sm text-white/40">Loading...</p>
           ) : (
             <div className="flex flex-col gap-2">
               {emails.map((emailItem) => {
-                const isProvider = emailItem.source_provider !== "manual";
                 const isAuthIdentity = emailItem.email === session?.user?.email;
-                const canRemove =
-                  !emailItem.is_primary &&
-                  emails.length > 1 &&
-                  !isProvider &&
-                  !isAuthIdentity;
+                const canRemove = !emailItem.is_primary && emails.length > 1;
                 const canSetPrimary = !emailItem.is_primary && emailItem.is_verified;
 
                 // Build a human-readable reason why Remove is disabled
                 const removeDisabledReason = emailItem.is_primary
-                  ? "This is your primary email. Set another verified email as primary before removing this one."
+                  ? "This is your primary email. Edit it directly or set another verified email as primary before removing this one."
                   : emails.length <= 1
                   ? "You must have at least one email on your account."
-                  : isAuthIdentity
-                  ? "You cannot remove the email you are currently signed in with."
-                  : isProvider
-                  ? `Provider-linked emails can only be removed by disconnecting your ${emailItem.source_provider.charAt(0).toUpperCase() + emailItem.source_provider.slice(1)} account.`
                   : undefined;
 
                 return (
@@ -562,11 +641,25 @@ function SecurityTab({
                             variant="outline"
                             size="xs"
                             onClick={() => {
+                              void apiFetch(`/api/users/me/emails/${encodeURIComponent(emailItem.id)}/resend`, {
+                                method: "POST",
+                              });
                               setVerifyContact({ id: emailItem.id, value: emailItem.email, type: "emails" });
                             }}
                             className="border-yellow-500/30 text-yellow-500/80 hover:bg-yellow-500/10 hover:text-yellow-400 hover:border-yellow-500/50"
                           >
                             Verify
+                          </Button>
+                        )}
+
+                        {editingEmailId !== emailItem.id && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => { setEditingEmailId(emailItem.id); setEditEmailValue(emailItem.email); }}
+                            className="text-white/40 hover:text-white hover:bg-white/10"
+                          >
+                            Edit
                           </Button>
                         )}
 
@@ -584,26 +677,14 @@ function SecurityTab({
                             </span>
                           </CustomTooltip>
                         ) : (
-                          <>
-                            {(!emailItem.source_provider || emailItem.source_provider === 'manual') && editingEmailId !== emailItem.id && (
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => { setEditingEmailId(emailItem.id); setEditEmailValue(emailItem.email); }}
-                                className="text-white/40 hover:text-white hover:bg-white/10"
-                              >
-                                Edit
-                              </Button>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => handleRemoveEmail(emailItem.id)}
-                              className="text-white/40 hover:text-red-400 hover:bg-red-900/20"
-                            >
-                              Remove
-                            </Button>
-                          </>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => handleRemoveEmail(emailItem.id)}
+                            className="text-white/40 hover:text-red-400 hover:bg-red-900/20"
+                          >
+                            Remove
+                          </Button>
                         )}
                       </div>
                     </div>
@@ -660,9 +741,14 @@ function SecurityTab({
 
         {/* ── Phone Numbers ── */}
         <div className="space-y-4">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80 border-b border-white/10 pb-2">
-            Phone Numbers
-          </h3>
+          <div className="border-b border-white/10 pb-2">
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80">
+              Phone Numbers
+            </h3>
+            <p className="text-xs text-white/45 mt-1">
+              Your primary phone is kept on file for account security. Secondary phone numbers receive notifications only and cannot be used to sign in.
+            </p>
+          </div>
 
           {contactsLoading ? (
             <p className="text-sm text-white/40">Loading...</p>
@@ -673,14 +759,12 @@ function SecurityTab({
                 // number is an auth identity.
                 const isAuthIdentity = false;
                 const canRemove = !phoneItem.is_primary && phones.length > 1 && !isAuthIdentity;
-                const canSetPrimary = !phoneItem.is_primary && phoneItem.is_verified;
+                const canSetPrimary = !phoneItem.is_primary;
 
                 const removeDisabledReason = phoneItem.is_primary
-                  ? "This is your primary phone. Set another verified phone as primary before removing this one."
+                  ? "This is your primary phone. Edit it directly or set another phone as primary before removing this one."
                   : phones.length <= 1
                   ? "You must have at least one phone number on your account."
-                  : isAuthIdentity
-                  ? "You cannot remove the phone number you are currently signed in with."
                   : undefined;
 
                 return (
@@ -733,12 +817,32 @@ function SecurityTab({
                           <Button
                             variant="outline"
                             size="xs"
-                            onClick={() => {
-                              setVerifyContact({ id: phoneItem.id, value: phoneItem.phone, type: "phones" });
+                            onClick={async () => {
+                              const res = await apiFetch(`/api/users/me/phones/${encodeURIComponent(phoneItem.id)}/resend`, {
+                                method: "POST",
+                              });
+                              const data = await res.json().catch(() => ({}));
+                              setVerifyContact({
+                                id: phoneItem.id,
+                                value: phoneItem.phone,
+                                type: "phones",
+                                devCode: typeof data.dev_sms_code === "string" ? data.dev_sms_code : undefined,
+                              });
                             }}
                             className="border-yellow-500/30 text-yellow-500/80 hover:bg-yellow-500/10 hover:text-yellow-400 hover:border-yellow-500/50"
                           >
                             Verify
+                          </Button>
+                        )}
+
+                        {editingPhoneId !== phoneItem.id && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => { setEditingPhoneId(phoneItem.id); setEditPhoneValue(formatPhone(phoneItem.phone)); }}
+                            className="text-white/40 hover:text-white hover:bg-white/10"
+                          >
+                            Edit
                           </Button>
                         )}
 
@@ -756,26 +860,14 @@ function SecurityTab({
                             </span>
                           </CustomTooltip>
                         ) : (
-                          <>
-                            {editingPhoneId !== phoneItem.id && (
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => { setEditingPhoneId(phoneItem.id); setEditPhoneValue(phoneItem.phone); }}
-                                className="text-white/40 hover:text-white hover:bg-white/10"
-                              >
-                                Edit
-                              </Button>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => handleRemovePhone(phoneItem.id)}
-                              className="text-white/40 hover:text-red-400 hover:bg-red-900/20"
-                            >
-                              Remove
-                            </Button>
-                          </>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => handleRemovePhone(phoneItem.id)}
+                            className="text-white/40 hover:text-red-400 hover:bg-red-900/20"
+                          >
+                            Remove
+                          </Button>
                         )}
                       </div>
                     </div>
@@ -833,9 +925,9 @@ function SecurityTab({
         <div className="space-y-4">
           <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80 border-b border-white/10 pb-2">Linked Accounts</h3>
           <p className="text-xs text-white/50 leading-relaxed max-w-2xl">
-            Connect any number of social and email providers to sign in passwordlessly and prepare your account for sharing and integrations.
+            Connect any number of social and email providers for quick sign-in and future sharing integrations. Your primary email and phone keep your account accessible, so linked providers can always be disconnected.
             <strong className="text-white/70 block mt-1">
-              Note: Each external account can only be linked to one Limitless Hoops account at a time. When you connect a new account, we will ask before adding any new email or phone as a secondary contact.
+              Note: Each external account can only be linked to one Limitless Hoops account at a time. When connecting an account that has an email or phone you haven&apos;t saved yet, we will ask if you want to add it as a secondary contact.
             </strong>
           </p>
 
@@ -844,22 +936,15 @@ function SecurityTab({
               const info = providerCatalog.find((p) => p.id === provider);
               const providerName = info?.label ?? defaultLabel;
               const isConfigured = info?.enabled ?? false;
-              const availableCaps = info?.available_capabilities ?? ["sign_in"];
               const providerConns = connections.filter((c) => c.provider === provider);
-              const verifiedEmailCount = emails.filter((e) => e.is_verified).length;
+              const hasPrimaryEmail = emails.some((e) => e.is_primary);
               const activeLoginConns = connections.filter((c) => c.status === "active" && c.can_login).length;
-
-              const ProviderIcon = () => (
-                <div className="bg-white p-1.5 rounded-full flex items-center justify-center w-8 h-8 shrink-0 text-black">
-                  <OAuthProviderIcon provider={provider} className="h-5 w-5" />
-                </div>
-              );
 
               if (providerConns.length === 0) {
                 return (
                   <ListCard key={provider}>
                     <div className="flex items-center gap-4">
-                      <ProviderIcon />
+                      <ProviderIconBadge provider={provider} />
                       <div>
                         <p className="font-semibold text-white">{providerName}</p>
                         <p className="text-xs text-white/30">
@@ -891,13 +976,20 @@ function SecurityTab({
                 ]
                   .filter(Boolean)
                   .join(" • ");
-                const disconnectDisabled = verifiedEmailCount === 0 && activeLoginConns <= 1;
-                const extraCaps = availableCaps.filter((c) => c !== "sign_in" && !conn.capabilities.includes(c));
+                const disconnectDisabled = !hasPrimaryEmail && activeLoginConns <= 1;
+                const unsavedEmail =
+                  conn.email && !emails.some((e) => e.email.toLowerCase() === conn.email!.toLowerCase())
+                    ? conn.email
+                    : undefined;
+                const unsavedPhone =
+                  conn.phone && !phones.some((p) => p.phone === conn.phone)
+                    ? conn.phone
+                    : undefined;
 
                 return (
                   <ListCard key={conn.id} className="flex-col sm:flex-row sm:items-center gap-4">
                     <div className="flex items-center gap-4">
-                      <ProviderIcon />
+                      <ProviderIconBadge provider={provider} />
                       <div>
                         <p className="font-semibold text-white">{providerName}</p>
                         <div className="flex flex-col mt-1 gap-1">
@@ -917,20 +1009,37 @@ function SecurityTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-                      {isConfigured && (conn.status !== "active" || extraCaps.length > 0) && (
+                      {(unsavedEmail || unsavedPhone) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setPendingLinkResult({
+                              connection: conn,
+                              suggested_email: unsavedEmail,
+                              suggested_email_verified: conn.email_verified,
+                              suggested_phone: unsavedPhone,
+                            })
+                          }
+                          className="border-white/20 hover:bg-white/10"
+                        >
+                          Add Secondary Contact
+                        </Button>
+                      )}
+                      {isConfigured && conn.status !== "active" && (
                         <Button
                           variant="outline"
                           size="sm"
                           disabled={connectingProvider === provider}
-                          onClick={() => handleConnectProvider(provider, availableCaps)}
+                          onClick={() => handleConnectProvider(provider, ["sign_in"])}
                           className="border-white/20 hover:bg-white/10"
                         >
-                          {conn.status !== "active" ? "Reconnect" : "Grant Permissions"}
+                          Reconnect
                         </Button>
                       )}
                       {disconnectDisabled ? (
                         <CustomTooltip
-                          content="Add and verify an email address or connect another login provider before disconnecting your only active sign-in method."
+                          content="Add a primary email address before disconnecting your only active login method."
                           align="right"
                         >
                           <span>
@@ -991,7 +1100,12 @@ function SecurityTab({
           contactId={verifyContact.id}
           contactValue={verifyContact.value}
           contactType={verifyContact.type}
-          onSuccess={() => fetchContacts()}
+          helperText={verifyContact.helperText}
+          devCode={verifyContact.devCode}
+          onSuccess={() => {
+            fetchContacts();
+            loadSession();
+          }}
         />
       )}
     </Card>

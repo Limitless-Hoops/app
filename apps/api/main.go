@@ -70,6 +70,8 @@ func main() {
 	api := app.Group("/api", middleware.Protected())
 	api.Get("/auth/me", handlers.GetMe)
 	api.Post("/households", handlers.CreateHousehold)
+	api.Post("/households/onboarding/prepare", handlers.PrepareOnboardingContacts)
+	api.Post("/households/onboarding/prepare-email", handlers.PrepareOnboardingEmail)
 	api.Get("/households/me", handlers.GetMyHousehold)
 	api.Get("/households/:id", handlers.GetHousehold)
 	api.Post("/households/:id/players", handlers.AddPlayer)
@@ -101,6 +103,7 @@ func main() {
 	// Provider & connected-account management
 	api.Get("/users/me/connections", handlers.GetMyConnections)
 	api.Get("/users/me/connections/link-result", handlers.GetLinkResult)
+	api.Post("/users/me/connections/link-result/dismiss", handlers.DismissLinkResult)
 	api.Post("/users/me/connections/:provider/start", handlers.StartProviderConnection)
 	api.Post("/users/me/connections/:id/accept-contact", handlers.AcceptConnectionContact)
 	api.Delete("/users/me/connections/:id", handlers.DisconnectConnection)

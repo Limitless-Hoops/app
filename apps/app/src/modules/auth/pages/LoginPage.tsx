@@ -18,7 +18,6 @@ import { OAuthProviderIcon } from "@/modules/auth/components/OAuthProviderIcon";
 const DEFAULT_PROVIDERS: OAuthProviderInfo[] = [
   { id: "facebook", label: "Facebook", enabled: false, supports_email: true, available_capabilities: ["sign_in"] },
   { id: "x", label: "X", enabled: false, supports_email: false, available_capabilities: ["sign_in"] },
-  { id: "microsoft", label: "Microsoft", enabled: false, supports_email: true, available_capabilities: ["sign_in"] },
   { id: "apple", label: "Apple", enabled: false, supports_email: true, available_capabilities: ["sign_in"] },
   { id: "google", label: "Google", enabled: false, supports_email: true, available_capabilities: ["sign_in"] },
 ];
@@ -105,7 +104,7 @@ export default function LoginPage() {
           )}
 
           {/* Social Auth Grid */}
-          <div className="flex flex-wrap justify-center gap-2.5">
+          <div className="grid grid-cols-2 gap-3">
             {providers.map((provider) => {
               const disabled = !provider.enabled;
               return (
@@ -119,7 +118,7 @@ export default function LoginPage() {
                       navigateExternal(getOAuthLoginUrl(provider.id));
                     }
                   }}
-                  className={`group relative h-12 min-w-[108px] flex-1 basis-[calc(50%-0.375rem)] sm:basis-[calc(33.333%-0.5rem)] border border-white/10 bg-black transition-all font-semibold shadow-sm overflow-hidden ${
+                  className={`group relative h-12 w-full border border-white/10 bg-black transition-all font-semibold shadow-sm overflow-hidden ${
                     disabled ? "text-white/40 cursor-not-allowed" : "text-white hover:bg-white/10"
                   }`}
                 >
@@ -133,7 +132,7 @@ export default function LoginPage() {
                   </div>
                   {disabled && (
                     <div className="absolute inset-0 flex items-center justify-center translate-y-12 transition-transform duration-300 group-hover:translate-y-0 text-xs text-white/70">
-                      Not Configured
+                      Unavailable
                     </div>
                   )}
                 </Button>

@@ -6,11 +6,10 @@ import (
 )
 
 const (
-	ProviderGoogle    = "google"
-	ProviderFacebook  = "facebook"
-	ProviderApple     = "apple"
-	ProviderMicrosoft = "microsoft"
-	ProviderX         = "x"
+	ProviderGoogle   = "google"
+	ProviderFacebook = "facebook"
+	ProviderApple    = "apple"
+	ProviderX        = "x"
 )
 
 const (

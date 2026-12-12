@@ -88,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user: normalizeUser(data.user, Array.isArray(data.connections) ? data.connections : []),
       };
       setSession(next);
+      setHousehold((data.household as Household | null | undefined) ?? null);
       setFetchError(null);
       return next;
     } catch (err) {

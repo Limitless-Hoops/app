@@ -9,10 +9,12 @@ import (
 )
 
 func countAlternativeLoginMethods(userID string, excludeConnIDs []string) int64 {
-	var verifiedEmails int64
+	// Primary login is email/phone; any account with a primary email on file
+	// can always disconnect third-party providers.
+	var primaryEmails int64
 	database.DB.Model(&models.UserEmail{}).
-		Where("user_id = ? AND is_verified = ?", userID, true).
-		Count(&verifiedEmails)
+		Where("user_id = ? AND is_primary = ?", userID, true).
+		Count(&primaryEmails)
 
 	var otherConnections int64
 	q := database.DB.Model(&models.ConnectedAccount{}).
@@ -22,7 +24,7 @@ func countAlternativeLoginMethods(userID string, excludeConnIDs []string) int64 
 	}
 	q.Count(&otherConnections)
 
-	return verifiedEmails + otherConnections
+	return primaryEmails + otherConnections
 }
 
 func revokeAndConvertConnection(c *fiber.Ctx, userID string, conns []models.ConnectedAccount, provider string) error {

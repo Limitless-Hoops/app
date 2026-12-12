@@ -15,7 +15,6 @@ import (
 var orderedProviderIDs = []string{
 	ProviderFacebook,
 	ProviderX,
-	ProviderMicrosoft,
 	ProviderApple,
 	ProviderGoogle,
 }
@@ -31,7 +30,6 @@ func NewDefaultRegistry() *Registry {
 	r.Register(NewGoogleAdapter())
 	r.Register(NewFacebookAdapter())
 	r.Register(NewAppleAdapter())
-	r.Register(NewMicrosoftAdapter())
 	r.Register(NewXAdapter())
 	return r
 }
