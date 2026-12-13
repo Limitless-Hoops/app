@@ -29,6 +29,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         actions={
           <AvatarMenu
             initials={initials}
+            size="md"
             renderLink={renderRouterLink}
             items={[
               { label: "Profile", href: "/account" },
