@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   Alert,
   BrandLogo,
+  BrandMotto,
   Button,
   Card,
   CardContent,
@@ -10,7 +11,6 @@ import {
   Input,
   PageShell,
 } from "@lh/ui";
-import { company } from "@lh/ui/brand";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { fetchAuthConfig, fetchOAuthProviders, getOAuthLoginUrl, navigateExternal, requestOtp, type OAuthProviderInfo } from "@/lib/api";
 import { OAuthProviderIcon } from "@/modules/auth/components/OAuthProviderIcon";
@@ -103,9 +103,7 @@ export default function LoginPage() {
       {/* Brand Header */}
       <div className="mb-6 text-center flex flex-col items-center lh-enter-up">
         <BrandLogo size="lg" className="mb-4" />
-        <h1 className="text-2xl font-display font-bold tracking-tight text-white">
-          {company.motto}.
-        </h1>
+        <BrandMotto as="h1" size="md" variant="default" />
         <p className="mt-1.5 text-sm text-zinc-400">
           Sign in or create an account to manage your household.
         </p>

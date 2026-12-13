@@ -262,7 +262,7 @@ func BuildVerificationEmail(data VerificationEmailData) (subject, textBody, html
           <tr>
             <td class="lh-footer" bgcolor="#111114" style="background-color:#111114;background-image:linear-gradient(#111114,#111114);padding:18px 24px;border-top:1px solid #27272A;text-align:center;">
               <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:1.4px;color:#FFFFFF;">
-                %s <span style="color:#F87171;">BE YOUR OWN HERO</span>
+                %s <span style="color:#F87171;">HERO</span><span style="color:#F87171;font-size:18px;line-height:0.6;font-weight:900;">.</span>
               </div>
             </td>
           </tr>
@@ -285,7 +285,7 @@ func BuildVerificationEmail(data VerificationEmailData) (subject, textBody, html
 		blendInline(`<span style="color:#D4D4D8;">Expires in <strong style="color:#FFFFFF;font-weight:600;">10 minutes</strong> &bull; Valid for one-time use</span>`),
 		ctaBlock,
 		blendBlock(`<span style="color:#D4D4D8;">Didn&rsquo;t request this code? You can safely ignore this email &mdash; no changes will be made to your account.</span>`),
-		blendInline(`<span style="color:#FFFFFF;">LIMITLESS HOOPS &bull;</span>`),
+		blendInline(`<span style="color:#FFFFFF;">LIMITLESS HOOPS &bull; BE YOUR OWN</span>`),
 	)
 
 	if len(logoPNG) > 0 {

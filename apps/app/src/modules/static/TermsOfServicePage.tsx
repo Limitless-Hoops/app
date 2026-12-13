@@ -1,7 +1,11 @@
 import { BrandLogo, Button, Card, CardContent, Divider, PageShell } from "@lh/ui";
 import { Link } from "react-router-dom";
+import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 export default function TermsOfServicePage() {
+  const { session } = useAuth();
+  const returnTo = session ? "/dashboard" : "/login";
+  const returnLabel = session ? "Return to dashboard" : "Return to login";
   return (
     <PageShell maxWidth="4xl" contentClassName="py-6 sm:py-10">
       <Link
@@ -54,7 +58,7 @@ export default function TermsOfServicePage() {
 
             <div className="text-center">
               <Button asChild variant="link" size="xs" className="text-zinc-400 hover:text-white">
-                <Link to="/login">Return to login</Link>
+                <Link to={returnTo}>{returnLabel}</Link>
               </Button>
             </div>
           </div>

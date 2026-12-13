@@ -91,21 +91,30 @@ export default function VerifyCodeForm({
         </div>
       )}
 
-      <OtpInput
-        value={code}
-        onChange={setCode}
-        disabled={loading}
-        className="mb-5"
-      />
-
-      <Button
-        fullWidth
-        loading={loading}
-        onClick={handleVerify}
-        disabled={code.length < 6 || loading}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (code.length >= 6 && !loading) {
+            handleVerify();
+          }
+        }}
       >
-        {loading ? "Verifying..." : "Verify code"}
-      </Button>
+        <OtpInput
+          value={code}
+          onChange={setCode}
+          disabled={loading}
+          className="mb-5"
+        />
+
+        <Button
+          type="submit"
+          fullWidth
+          loading={loading}
+          disabled={code.length < 6 || loading}
+        >
+          {loading ? "Verifying..." : "Verify code"}
+        </Button>
+      </form>
 
       <div className="mt-5 text-xs sm:text-sm text-zinc-500">
         Didn't receive it?{" "}
