@@ -102,7 +102,7 @@ export default function LoginPage() {
     <PageShell maxWidth="md">
       {/* Brand Header */}
       <div className="mb-6 text-center flex flex-col items-center lh-enter-up">
-        <BrandLogo size="md" className="mb-4" />
+        <BrandLogo size="lg" className="mb-4" />
         <h1 className="text-2xl font-display font-bold tracking-tight text-white">
           {company.motto}.
         </h1>
