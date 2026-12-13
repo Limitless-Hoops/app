@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -53,14 +52,31 @@ func GetAuthConfig(c *fiber.Ctx) error {
 }
 
 func validEmail(email string) bool {
-	if _, err := mail.ParseAddress(email); err != nil {
+	if email == "" || strings.ContainsAny(email, " \t\r\n<>") || strings.Contains(email, "..") {
 		return false
 	}
-	return strings.Contains(email, "@") && strings.Contains(email, ".")
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email {
+		return false
+	}
+	at := strings.LastIndex(email, "@")
+	if at <= 0 {
+		return false
+	}
+	domain := email[at+1:]
+	dot := strings.LastIndex(domain, ".")
+	if dot <= 0 || len(domain)-dot-1 < 2 {
+		return false
+	}
+	return true
 }
 
 func validPhoneE164(phone string) bool {
 	if len(phone) < 8 || len(phone) > 16 || phone[0] != '+' {
+		return false
+	}
+	// North American (+1) numbers always have 10 subscriber digits (+1XXXXXXXXXX).
+	if strings.HasPrefix(phone, "+1") && len(phone) != 12 {
 		return false
 	}
 	digits := phone[1:]
@@ -75,13 +91,17 @@ func validPhoneE164(phone string) bool {
 	return true
 }
 
-func containsLetter(s string) bool {
-	for _, r := range s {
-		if unicode.IsLetter(r) {
-			return true
+func validRawPhoneChars(s string) bool {
+	for i, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+		case r == ' ' || r == '\t' || r == '-' || r == '(' || r == ')' || r == '.':
+		case r == '+' && i == 0:
+		default:
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func normalizeEmail(email string) string {
@@ -132,7 +152,7 @@ func resolveAuthIdentifier(raw string) (normalized string, channel string, errSt
 	if !isPhoneLoginEnabled() {
 		return "", "", fiber.StatusForbidden, "Phone sign-in is currently disabled. Please use your email address or a connected account."
 	}
-	if containsLetter(trimmed) {
+	if !validRawPhoneChars(trimmed) {
 		return "", "", fiber.StatusBadRequest, "Please enter a valid email address or phone number"
 	}
 	phone := normalizePhone(trimmed)

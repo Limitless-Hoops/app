@@ -67,8 +67,19 @@ func TestResolveAuthIdentifier(t *testing.T) {
 		t.Fatalf("got (%q, %q, %d), want (parent@example.com, email, 0)", id, ch, status)
 	}
 
-	// Reject strings with letters masquerading as phone numbers or short numbers.
-	for _, bad := range []string{"", "303-555-0199abc", "12345", "not-an-email"} {
+	// Reject invalid emails and strings with letters, symbols, or wrong digit counts.
+	for _, bad := range []string{
+		"",
+		"303-555-0199abc",
+		"303!555#0199",
+		"12345",
+		"+130355501",
+		"not-an-email",
+		"bad@domain.",
+		"bad@.com",
+		"bad@domain.c",
+		"Name <a@b.com>",
+	} {
 		if _, _, st, _ := resolveAuthIdentifier(bad); st != fiber.StatusBadRequest {
 			t.Fatalf("input %q: got status %d, want 400", bad, st)
 		}
