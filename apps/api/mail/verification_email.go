@@ -119,7 +119,7 @@ func BuildVerificationEmail(data VerificationEmailData) (subject, textBody, html
                       <tr>
                         <td align="center" style="padding-top:22px;">
                           <a href="%s" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;background-color:#990000;background-image:linear-gradient(#990000,#990000);border:1px solid #B91C1C;border-radius:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;font-weight:600;color:#FFFFFF;text-decoration:none;letter-spacing:0.2px;">
-                            %s &#8594;
+                            <span class="gmail-blend-screen" style="display:inline-block;"><span class="gmail-blend-difference" style="display:inline-block;color:#FFFFFF;">%s &#8594;</span></span>
                           </a>
                         </td>
                       </tr>`, escapedURL, escapedCTA)
@@ -143,12 +143,15 @@ func BuildVerificationEmail(data VerificationEmailData) (subject, textBody, html
       .lh-white { color: #FFFFFF !important; }
       .lh-muted { color: #A1A1AA !important; }
     }
+    /* Prevent Gmail iOS/Android dark mode from inverting white text to black */
+    u + .body .gmail-blend-screen { background: #000000; mix-blend-mode: screen; }
+    u + .body .gmail-blend-difference { background: #000000; mix-blend-mode: difference; }
     [data-ogsc] .lh-outer { background-color: #09090B !important; }
     [data-ogsc] .lh-card { background-color: #18181B !important; }
     [data-ogsc] .lh-white { color: #FFFFFF !important; }
   </style>
 </head>
-<body class="lh-outer" bgcolor="#09090B" style="margin:0;padding:0;background-color:#09090B;background-image:linear-gradient(#09090B,#09090B);color:#F4F4F5;-webkit-font-smoothing:antialiased;">
+<body class="body lh-outer" bgcolor="#09090B" style="margin:0;padding:0;background-color:#09090B;background-image:linear-gradient(#09090B,#09090B);color:#F4F4F5;-webkit-font-smoothing:antialiased;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">
     Your Limitless Hoops code is %s (expires in 10 minutes).
   </div>
@@ -169,11 +172,11 @@ func BuildVerificationEmail(data VerificationEmailData) (subject, textBody, html
                   <td align="left" valign="middle">
                     <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                       <tr>
-                        <td valign="middle" bgcolor="#000000" style="background-color:#000000;border:1px solid #27272A;border-radius:8px;padding:4px;">
+                        <td valign="middle" bgcolor="#000000" style="background-color:#000000;background-image:linear-gradient(#000000,#000000);border:1px solid #27272A;border-radius:8px;padding:4px;">
                           <img src="cid:%s" alt="LH" width="28" height="28" style="display:block;width:28px;height:28px;border:0;" />
                         </td>
-                        <td valign="middle" style="padding-left:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:800;letter-spacing:1.2px;color:#FFFFFF;">
-                          <span class="lh-white" style="color:#FFFFFF;">LIMITLESS <span style="color:#EF4444;">HOOPS</span></span>
+                        <td valign="middle" style="padding-left:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:800;letter-spacing:1.2px;color:#FFFFFF;white-space:nowrap;">
+                          <span class="gmail-blend-screen" style="display:inline-block;"><span class="gmail-blend-difference" style="display:inline-block;"><span class="lh-white" style="color:#FFFFFF;">LIMITLESS</span></span></span> <span style="color:#EF4444;">HOOPS</span>
                         </td>
                       </tr>
                     </table>
@@ -195,7 +198,7 @@ func BuildVerificationEmail(data VerificationEmailData) (subject, textBody, html
                 %s
                 <tr>
                   <td class="lh-white" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:22px;font-weight:700;line-height:1.25;color:#FFFFFF;padding-bottom:8px;">
-                    %s
+                    <div class="gmail-blend-screen"><div class="gmail-blend-difference">%s</div></div>
                   </td>
                 </tr>
                 <tr>
@@ -217,7 +220,7 @@ func BuildVerificationEmail(data VerificationEmailData) (subject, textBody, html
                             6-DIGIT VERIFICATION CODE
                           </div>
                           <div class="lh-white" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:36px;font-weight:800;letter-spacing:10px;color:#FFFFFF;line-height:1.15;padding-left:10px;">
-                            <span style="user-select:all;-webkit-user-select:all;color:#FFFFFF;">%s</span>
+                            <div class="gmail-blend-screen" style="display:inline-block;"><div class="gmail-blend-difference" style="display:inline-block;"><span style="user-select:all;-webkit-user-select:all;color:#FFFFFF;">%s</span></div></div>
                           </div>
                           <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;color:#A1A1AA;padding-top:12px;">
                             Expires in <strong style="color:#E4E4E7;font-weight:600;">10 minutes</strong> &bull; Valid for one-time use
