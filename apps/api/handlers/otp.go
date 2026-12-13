@@ -60,12 +60,20 @@ func latestPendingValue(targetID string, targetType string) string {
 	return ""
 }
 
-// Send OTP via SMTP (or log to stdout in dev when SMTP_HOST is unset)
+// sendEmailOTP sends a branded verification email using the default contact verification purpose.
 func sendEmailOTP(email string, code string) error {
-	textBody := fmt.Sprintf("Your 6-digit Limitless Hoops verification code is: %s\n\nThis code will expire in 10 minutes.", code)
-	htmlBody := fmt.Sprintf("<h2>Verify your email</h2><p>Your 6-digit verification code is: <strong>%s</strong></p><p>This code will expire in 10 minutes.</p>", code)
+	return sendEmailOTPForPurpose(email, code, mail.PurposeContactVerify, "")
+}
 
-	err := mail.Send(email, "Your Verification Code", textBody, htmlBody)
+// sendEmailOTPForPurpose delivers a context-aware branded verification email
+// via SMTP (or logs to stdout in dev when SMTP_HOST is unset).
+func sendEmailOTPForPurpose(email, code string, purpose mail.VerificationPurpose, verifyURL string) error {
+	err := mail.SendVerificationEmail(mail.VerificationEmailData{
+		RecipientEmail: email,
+		Code:           code,
+		Purpose:        purpose,
+		VerifyURL:      verifyURL,
+	})
 	if errors.Is(err, mail.ErrNotConfigured) {
 		log.Printf("SMTP_HOST not set. Mocking email to %s with code %s\n", email, code)
 		return nil

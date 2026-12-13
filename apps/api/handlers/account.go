@@ -7,6 +7,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/limitless-hoops/api/database"
+	"github.com/limitless-hoops/api/mail"
 	"github.com/limitless-hoops/api/models"
 	"gorm.io/gorm"
 )
@@ -165,7 +166,7 @@ func stageOnboardingEmail(userID, email string) (*preparedContactResult, error) 
 		if otpErr != nil {
 			return nil, fiber.NewError(fiber.StatusInternalServerError, "Failed to generate verification code")
 		}
-		if sendErr := sendEmailOTP(existing.Email, otp.Code); sendErr != nil {
+		if sendErr := sendEmailOTPForPurpose(existing.Email, otp.Code, mail.PurposeOnboarding, ""); sendErr != nil {
 			return nil, fiber.NewError(fiber.StatusInternalServerError, "Failed to send verification code")
 		}
 		return &preparedContactResult{AlreadyVerified: false, ID: existing.ID, Value: existing.Email}, nil
@@ -205,7 +206,7 @@ func stageOnboardingEmail(userID, email string) (*preparedContactResult, error) 
 		database.DB.Delete(&staged)
 		return nil, fiber.NewError(fiber.StatusInternalServerError, "Failed to generate verification code")
 	}
-	if sendErr := sendEmailOTP(staged.Email, otp.Code); sendErr != nil {
+	if sendErr := sendEmailOTPForPurpose(staged.Email, otp.Code, mail.PurposeOnboarding, ""); sendErr != nil {
 		database.DB.Where("target_id = ? AND target_type = ?", staged.ID, "email").Delete(&models.NotificationPreference{})
 		database.DB.Delete(&staged)
 		return nil, fiber.NewError(fiber.StatusInternalServerError, "Failed to send verification email. Check API logs or SMTP configuration.")
@@ -669,7 +670,7 @@ func CreateHousehold(c *fiber.Ctx) error {
 	}
 	if verifyEmailID != "" && verifyEmailAddr != "" {
 		if otp, err := createOTP(verifyEmailID, "email"); err == nil {
-			_ = sendEmailOTP(verifyEmailAddr, otp.Code)
+			_ = sendEmailOTPForPurpose(verifyEmailAddr, otp.Code, mail.PurposeOnboarding, "")
 		}
 		resp["verify_email_id"] = verifyEmailID
 		resp["verify_email"] = verifyEmailAddr

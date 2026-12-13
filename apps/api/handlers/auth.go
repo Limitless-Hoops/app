@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"fmt"
 	"log"
 	"net/mail"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/limitless-hoops/api/auth"
 	"github.com/limitless-hoops/api/database"
+	lhmail "github.com/limitless-hoops/api/mail"
 	"github.com/limitless-hoops/api/middleware"
 	"github.com/limitless-hoops/api/models"
 	"github.com/limitless-hoops/api/sms"
@@ -234,8 +237,9 @@ func RequestAuthOTP(c *fiber.Ctx) error {
 		return c.JSON(resp)
 	}
 
-	// sendEmailOTP logs the code in dev when SMTP_HOST is unset.
-	if err := sendEmailOTP(identifier, code); err != nil {
+	// sendEmailOTPForPurpose sends the branded sign-in email (or logs in dev when SMTP_HOST is unset).
+	verifyURL := fmt.Sprintf("%s/auth/verify?id=%s", frontendBaseURL(), url.QueryEscape(identifier))
+	if err := sendEmailOTPForPurpose(identifier, code, lhmail.PurposeLogin, verifyURL); err != nil {
 		// Delivery failure shouldn't 500 the request in dev; log and continue.
 		log.Printf("auth: OTP email delivery failed for %s: %v", identifier, err)
 	}

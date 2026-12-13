@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -64,13 +65,32 @@ func IsConfigured() bool {
 	return strings.TrimSpace(os.Getenv("SMTP_HOST")) != ""
 }
 
+// InlineAttachment represents a binary asset embedded inline via Content-ID (cid:).
+type InlineAttachment struct {
+	ContentID   string
+	ContentType string
+	Filename    string
+	Data        []byte
+}
+
 // Send delivers an email using SMTP configuration loaded from environment variables.
 func Send(to, subject, textBody, htmlBody string) error {
-	return SendWithConfig(LoadConfigFromEnv(), to, subject, textBody, htmlBody)
+	return SendWithConfigAndAttachments(LoadConfigFromEnv(), to, subject, textBody, htmlBody)
+}
+
+// SendWithAttachments delivers an email with inline CID attachments using env SMTP config.
+func SendWithAttachments(to, subject, textBody, htmlBody string, attachments ...InlineAttachment) error {
+	return SendWithConfigAndAttachments(LoadConfigFromEnv(), to, subject, textBody, htmlBody, attachments...)
 }
 
 // SendWithConfig delivers an RFC 5322 multipart/alternative email over SMTP.
 func SendWithConfig(cfg Config, to, subject, textBody, htmlBody string) error {
+	return SendWithConfigAndAttachments(cfg, to, subject, textBody, htmlBody)
+}
+
+// SendWithConfigAndAttachments delivers an RFC 5322 email supporting optional
+// inline CID attachments wrapped in multipart/related.
+func SendWithConfigAndAttachments(cfg Config, to, subject, textBody, htmlBody string, attachments ...InlineAttachment) error {
 	host := strings.TrimSpace(cfg.Host)
 	if host == "" {
 		return ErrNotConfigured
@@ -164,7 +184,7 @@ func SendWithConfig(cfg Config, to, subject, textBody, htmlBody string) error {
 	if err != nil {
 		return fmt.Errorf("mail: DATA: %w", err)
 	}
-	msg, err := buildMessage(fromAddr, toAddr, subject, textBody, htmlBody)
+	msg, err := buildMessage(fromAddr, toAddr, subject, textBody, htmlBody, attachments...)
 	if err != nil {
 		_ = w.Close()
 		return err
@@ -195,8 +215,8 @@ func randomHex(nBytes int) (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func buildMessage(fromAddr, toAddr *mail.Address, subject, textBody, htmlBody string) ([]byte, error) {
-	boundary, err := randomHex(12)
+func buildMessage(fromAddr, toAddr *mail.Address, subject, textBody, htmlBody string, attachments ...InlineAttachment) ([]byte, error) {
+	altBoundary, err := randomHex(12)
 	if err != nil {
 		return nil, fmt.Errorf("mail: boundary entropy: %w", err)
 	}
@@ -224,23 +244,79 @@ func buildMessage(fromAddr, toAddr *mail.Address, subject, textBody, htmlBody st
 	writeHeader("Subject", strings.TrimSpace(subject))
 	writeHeader("Message-ID", fmt.Sprintf("<%s@%s>", msgIDHex, domain))
 	writeHeader("MIME-Version", "1.0")
-	writeHeader("Content-Type", fmt.Sprintf(`multipart/alternative; boundary="%s"`, boundary))
-	b.WriteString("\r\n")
 
-	b.WriteString("--" + boundary + "\r\n")
+	var relBoundary string
+	if len(attachments) > 0 {
+		relBoundary, err = randomHex(12)
+		if err != nil {
+			return nil, fmt.Errorf("mail: related boundary entropy: %w", err)
+		}
+		writeHeader("Content-Type", fmt.Sprintf(`multipart/related; boundary="%s"`, relBoundary))
+		b.WriteString("\r\n")
+		b.WriteString("--" + relBoundary + "\r\n")
+	}
+
+	b.WriteString(fmt.Sprintf(`Content-Type: multipart/alternative; boundary="%s"`+"\r\n\r\n", altBoundary))
+
+	b.WriteString("--" + altBoundary + "\r\n")
 	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
 	b.WriteString("Content-Transfer-Encoding: 8bit\r\n\r\n")
 	b.WriteString(normalizeCRLF(textBody))
 	b.WriteString("\r\n")
 
-	b.WriteString("--" + boundary + "\r\n")
+	b.WriteString("--" + altBoundary + "\r\n")
 	b.WriteString("Content-Type: text/html; charset=UTF-8\r\n")
 	b.WriteString("Content-Transfer-Encoding: 8bit\r\n\r\n")
 	b.WriteString(normalizeCRLF(htmlBody))
 	b.WriteString("\r\n")
 
-	b.WriteString("--" + boundary + "--\r\n")
+	b.WriteString("--" + altBoundary + "--\r\n")
+
+	if len(attachments) > 0 {
+		for _, att := range attachments {
+			if len(att.Data) == 0 {
+				continue
+			}
+			if hasCRLF(att.ContentID) || hasCRLF(att.ContentType) || hasCRLF(att.Filename) {
+				return nil, errors.New("mail: invalid attachment header characters")
+			}
+			ct := strings.TrimSpace(att.ContentType)
+			if ct == "" {
+				ct = "application/octet-stream"
+			}
+			cid := strings.Trim(strings.TrimSpace(att.ContentID), "<>")
+			b.WriteString("--" + relBoundary + "\r\n")
+			b.WriteString(fmt.Sprintf("Content-Type: %s\r\n", ct))
+			b.WriteString("Content-Transfer-Encoding: base64\r\n")
+			if cid != "" {
+				b.WriteString(fmt.Sprintf("Content-ID: <%s>\r\n", cid))
+			}
+			if att.Filename != "" {
+				b.WriteString(fmt.Sprintf(`Content-Disposition: inline; filename="%s"`+"\r\n", strings.ReplaceAll(att.Filename, `"`, "")))
+			} else {
+				b.WriteString("Content-Disposition: inline\r\n")
+			}
+			b.WriteString("\r\n")
+			writeWrappedBase64(&b, att.Data)
+			b.WriteString("\r\n")
+		}
+		b.WriteString("--" + relBoundary + "--\r\n")
+	}
+
 	return b.Bytes(), nil
+}
+
+func writeWrappedBase64(b *bytes.Buffer, raw []byte) {
+	encoded := base64.StdEncoding.EncodeToString(raw)
+	const lineLen = 76
+	for i := 0; i < len(encoded); i += lineLen {
+		end := i + lineLen
+		if end > len(encoded) {
+			end = len(encoded)
+		}
+		b.WriteString(encoded[i:end])
+		b.WriteString("\r\n")
+	}
 }
 
 func normalizeCRLF(s string) string {
