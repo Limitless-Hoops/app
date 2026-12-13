@@ -64,7 +64,7 @@ export default function VerifyPage() {
   return (
     <PageShell maxWidth="md">
       <div className="mb-6 text-center flex flex-col items-center lh-enter-up">
-        <BrandLogo size="md" />
+        <BrandLogo size="lg" />
       </div>
 
       <Card variant="glass" className="w-full lh-enter-up" style={{ animationDelay: "60ms" }}>
@@ -74,6 +74,8 @@ export default function VerifyPage() {
             devCode={devCode}
             onVerify={handleVerify}
             onResend={handleResend}
+            onCancel={() => navigate("/login", { replace: true })}
+            cancelLabel="Cancel & use another email or phone"
             loading={loading}
           />
           {error && (

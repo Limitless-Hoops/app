@@ -7,6 +7,8 @@ interface VerifyCodeFormProps {
   devCode?: string;
   onVerify: (code: string) => void;
   onResend?: () => void;
+  onCancel?: () => void;
+  cancelLabel?: string;
   loading?: boolean;
 }
 
@@ -25,7 +27,15 @@ const EmailIcon = () => (
   </svg>
 );
 
-export default function VerifyCodeForm({ identifier, devCode, onVerify, onResend, loading }: VerifyCodeFormProps) {
+export default function VerifyCodeForm({
+  identifier,
+  devCode,
+  onVerify,
+  onResend,
+  onCancel,
+  cancelLabel = "Cancel",
+  loading,
+}: VerifyCodeFormProps) {
   const [code, setCode] = useState("");
   const [cooldown, setCooldown] = useState(60);
 
@@ -114,6 +124,21 @@ export default function VerifyCodeForm({ identifier, devCode, onVerify, onResend
           </Button>
         )}
       </div>
+
+      {onCancel && (
+        <div className="mt-4 pt-4 border-t border-white/[0.06]">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            fullWidth
+            onClick={onCancel}
+            disabled={loading}
+          >
+            {cancelLabel}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
