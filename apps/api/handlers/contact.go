@@ -532,9 +532,6 @@ func VerifyPhone(c *fiber.Ctx) error {
 		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Phone record not found")
 		}
-		if !target.IsVerified {
-			return fiber.NewError(fiber.StatusBadRequest, "Verify this phone number before making it primary")
-		}
 
 		if ver.PendingValue != "" {
 			nextPhone := normalizePhone(ver.PendingValue)
