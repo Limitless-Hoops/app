@@ -36,7 +36,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               variant="minimal"
               size="default"
               badgeMode={urgentUnreadCount > 0 ? "count" : "dot"}
-              unreadCount={urgentUnreadCount > 0 ? urgentUnreadCount : unreadCount}
+              unreadCount={unreadCount}
               classNames={
                 urgentUnreadCount === 0
                   ? { badge: "bg-zinc-400 ring-zinc-950" }
