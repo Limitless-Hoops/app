@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { Alert, Button, Card, CardContent, Checkbox, FormField, PageShell } from "@lh/ui";
+import { Alert, Button, Card, CardContent, Checkbox, DropdownField, FormField, PageShell } from "@lh/ui";
 import { useNavigate } from "react-router-dom";
-import { formatPhone, normalizePhoneForAPI, getDateOfBirthMax } from "@lh/ui/utils";
+import { formatPhone, GENDER_OPTIONS, normalizePhoneForAPI, getDateOfBirthMax } from "@lh/ui/utils";
 import { apiFetch, getAccessToken } from "@/lib/api";
 import { useAuth } from "@/modules/auth/contexts/auth-context";
 import { VerifyContactModal } from "@/modules/account/components/modals/VerifyContactModal";
@@ -29,6 +29,7 @@ export default function OnboardingPage() {
       email: session?.user?.email || "",
       phoneNumber: primaryPhone ? formatPhone(primaryPhone) : "",
       dob: "",
+      gender: session?.user?.gender || "",
     };
   });
 
@@ -84,6 +85,12 @@ export default function OnboardingPage() {
     }
     if (!formData.dob.trim()) {
       newErrors.dob = "Date of Birth is required";
+    } else if (formData.dob > getDateOfBirthMax(18)) {
+      newErrors.dob =
+        "Account holders must be 18+ for legal & billing terms. If you're under 18, a parent or guardian must create the account and add you as a dependent.";
+    }
+    if (formData.gender !== "male" && formData.gender !== "female") {
+      newErrors.gender = "Gender is required";
     }
 
     setErrors(newErrors);
@@ -104,6 +111,7 @@ export default function OnboardingPage() {
             email: formData.email,
             phone: normalizedInputPhone,
             dob: formData.dob,
+            gender: formData.gender,
             keep_pulled_email_as_secondary: emailChangedFromPulled && keepPulledEmailAsSecondary,
             keep_pulled_phone_as_secondary: phoneChangedFromPulled && keepPulledPhoneAsSecondary,
           },
@@ -302,8 +310,24 @@ export default function OnboardingPage() {
                 max={getDateOfBirthMax(18)}
                 onChange={handleChange}
                 error={errors.dob}
+                hint="Must be 18+ for legal & billing terms. Under 18? A parent or guardian must create the account and add you as a dependent."
               />
             </div>
+
+            <DropdownField
+              label="Gender"
+              name="gender"
+              placeholder="Select gender..."
+              value={formData.gender}
+              error={errors.gender}
+              onValueChange={(nextVal) => {
+                setFormData((prev) => ({ ...prev, gender: nextVal as "" | "male" | "female" }));
+                if (errors.gender) {
+                  setErrors((prev) => ({ ...prev, gender: "" }));
+                }
+              }}
+              options={GENDER_OPTIONS}
+            />
 
             {apiError && <Alert variant="destructive">{apiError}</Alert>}
 

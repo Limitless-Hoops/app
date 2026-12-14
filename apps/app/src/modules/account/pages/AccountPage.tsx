@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import DashboardLayout from "@/modules/dashboard/components/DashboardLayout";
 import {
   Alert,
@@ -7,6 +7,7 @@ import {
   Card,
   CardContent,
   CustomTooltip,
+  DropdownField,
   EmptyState,
   FormField,
   Input,
@@ -15,7 +16,7 @@ import {
   Switch,
   Tabs,
 } from "@lh/ui";
-import { formatPhone, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/ui/utils";
+import { formatPhone, GENDER_OPTIONS, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/ui/utils";
 import { useSearchParams } from "react-router-dom";
 import {
   API_BASE,
@@ -29,19 +30,32 @@ import {
   startProviderConnection,
   type ConnectedAccount,
   type Household,
+  type HouseholdContact,
+  type HouseholdPlayer,
   type LinkResult,
   type OAuthProviderId,
   type OAuthProviderInfo,
 } from "@/lib/api";
+import {
+  buildEmergencyContactCandidates,
+  buildHouseholdPeople,
+  formatRelationshipLabel,
+  getRelationshipsForPerson,
+  resolveHouseholdPerson,
+} from "@/lib/relationships";
 import { useAuth } from "@/modules/auth/contexts/auth-context";
 import { OAuthProviderIcon } from "@/modules/auth/components/OAuthProviderIcon";
 
 import { DisconnectSocialModal } from "@/modules/account/components/modals/DisconnectSocialModal";
 import { SecondaryContactModal } from "@/modules/account/components/modals/SecondaryContactModal";
 import { VerifyContactModal } from "@/modules/account/components/modals/VerifyContactModal";
-import { AddGuardianModal, RemoveGuardianModal } from "@/modules/account/components/modals/GuardianModals";
-import type { GuardianContact } from "@/modules/account/components/modals/GuardianModals";
-import { AddPlayerModal, RemovePlayerModal } from "@/modules/account/components/modals/PlayerModals";
+import {
+  AddGuardianModal,
+  EditGuardianModal,
+  RemoveGuardianModal,
+  VerifyHouseholdContactPhoneModal,
+} from "@/modules/account/components/modals/GuardianModals";
+import { AddPlayerModal, EditPlayerModal, RemovePlayerModal } from "@/modules/account/components/modals/PlayerModals";
 import { DeleteAccountModal } from "@/modules/account/components/modals/DeleteAccountModal";
 import { StripeMockModal } from "@/modules/account/components/modals/StripeMockModal";
 
@@ -99,11 +113,12 @@ function ProviderIconBadge({ provider }: { provider: OAuthProviderId }) {
 
 interface NotificationPreference {
   id: string;
-  target_type: "email" | "phone";
+  target_type: "email" | "phone" | "contact_email" | "contact_phone";
   target_id: string;
   category: "billing" | "events" | "announcements" | "security";
   enabled: boolean;
   // Joined fields from backend
+  contact_name?: string;
   contact_value?: string;
   is_primary?: boolean;
 }
@@ -117,6 +132,7 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
   const [firstName, setFirstName] = useState(primaryUser?.first_name || "");
   const [lastName, setLastName] = useState(primaryUser?.last_name || "");
   const [dob, setDob] = useState(primaryUser?.dob || "");
+  const [gender, setGender] = useState<string>(primaryUser?.gender || "");
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -129,7 +145,7 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
   const lastNameError = lastName && !isValidName(lastName) ? "Name can only contain letters, spaces, hyphens, and apostrophes." : undefined;
 
   const handleSave = async () => {
-    if (firstNameError || lastNameError || !firstName || !lastName || !dob) {
+    if (firstNameError || lastNameError || !firstName || !lastName || !dob || (gender !== "male" && gender !== "female")) {
       return;
     }
     
@@ -147,7 +163,8 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
         body: JSON.stringify({
           first_name: firstName,
           last_name: lastName,
-          dob: dob
+          dob: dob,
+          gender,
         })
       });
 
@@ -195,21 +212,29 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
           />
         </div>
 
-        <FormField
-          label="Date of Birth"
-          type="date"
-          value={dob}
-          max={getDateOfBirthMax(18)}
-          onChange={(e) => setDob(e.target.value)}
-          hint="Used to verify you are 18 or older to manage your dependents."
-          containerClassName="w-full sm:w-1/2"
-        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FormField
+            label="Date of Birth"
+            type="date"
+            value={dob}
+            max={getDateOfBirthMax(18)}
+            onChange={(e) => setDob(e.target.value)}
+            hint="Used to verify you are 18 or older to manage your dependents."
+          />
+          <DropdownField
+            label="Gender"
+            placeholder="Select gender..."
+            value={gender}
+            onValueChange={(nextVal) => setGender(nextVal)}
+            options={GENDER_OPTIONS}
+          />
+        </div>
 
         <div className="pt-2 flex justify-end">
           <Button
             loading={isSaving}
             onClick={handleSave}
-            disabled={isSaving || !!firstNameError || !!lastNameError || !firstName || !lastName || !dob}
+            disabled={isSaving || !!firstNameError || !!lastNameError || !firstName || !lastName || !dob || (gender !== "male" && gender !== "female")}
           >
             {isSaving ? "Saving..." : "Save changes"}
           </Button>
@@ -1127,11 +1152,20 @@ const NOTIFICATION_CATEGORIES: { key: NotificationPreference["category"]; label:
   { key: "security", label: "Security" },
 ];
 
+const CONTACT_NOTIFICATION_CATEGORIES: { key: NotificationPreference["category"]; label: string }[] = [
+  { key: "billing", label: "Billing" },
+  { key: "events", label: "Events" },
+  { key: "announcements", label: "Announcements" },
+];
+
+const MAX_HOUSEHOLD_CONTACTS = 10;
+
 function NotificationsTab() {
   const { session } = useAuth();
   
   const [preferences, setPreferences] = useState<NotificationPreference[]>([]);
   const [notifLoading, setNotifLoading] = useState(false);
+  const [prefError, setPrefError] = useState("");
 
   const authHeader: Record<string, string> = session?.access_token
     ? { Authorization: `Bearer ${session.access_token}` }
@@ -1161,19 +1195,24 @@ function NotificationsTab() {
     if (pref.category === "security" && pref.is_primary) return;
 
     const newEnabled = !pref.enabled;
+    setPrefError("");
     // Optimistic update
     setPreferences((prev) =>
       prev.map((p) => (p.id === pref.id ? { ...p, enabled: newEnabled } : p))
     );
 
     try {
-      await fetch(`${API_BASE}/api/users/me/notifications/${pref.id}`, {
+      const res = await fetch(`${API_BASE}/api/users/me/notifications/${pref.id}`, {
         method: "PUT",
         headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: newEnabled }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to update preference");
+      }
     } catch (err) {
-      console.error("Failed to update preference:", err);
+      setPrefError(err instanceof Error ? err.message : "Failed to update preference");
       // Revert on error
       setPreferences((prev) =>
         prev.map((p) => (p.id === pref.id ? { ...p, enabled: pref.enabled } : p))
@@ -1181,12 +1220,31 @@ function NotificationsTab() {
     }
   };
 
-  // Deduplicate contact IDs preserving order
-  const contactIds = Array.from(new Set(preferences.map((p) => p.target_id)));
+  const ownerPrefs = useMemo(
+    () => preferences.filter((p) => p.target_type === "email" || p.target_type === "phone"),
+    [preferences],
+  );
+  const contactPrefs = useMemo(
+    () => preferences.filter((p) => p.target_type === "contact_email" || p.target_type === "contact_phone"),
+    [preferences],
+  );
 
-  // Multi-guardian households aren't in the current schema (a household
-  // has one owner plus players), so this list is always empty for now.
-  const otherGuardians: { id: string; first_name?: string; last_name?: string }[] = [];
+  const ownerTargetKeys = Array.from(
+    new Set(ownerPrefs.map((p) => `${p.target_type}:${p.target_id}`)),
+  );
+  const contactTargetKeys = Array.from(
+    new Set(contactPrefs.map((p) => `${p.target_type}:${p.target_id}`)),
+  );
+
+  const countEnabled = (category: NotificationPreference["category"], channel: "email" | "phone") =>
+    preferences.filter(
+      (p) =>
+        p.category === category &&
+        p.enabled &&
+        (channel === "email"
+          ? p.target_type === "email" || p.target_type === "contact_email"
+          : p.target_type === "phone" || p.target_type === "contact_phone"),
+    ).length;
 
   return (
     <div className="space-y-5">
@@ -1196,19 +1254,38 @@ function NotificationsTab() {
           <div>
             <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">My Notification Preferences</h2>
             <p className="text-xs sm:text-sm text-zinc-400">
-              Choose which notifications each of your contacts receives.
+              Choose which notifications each of your verified emails and phone numbers receives.
             </p>
+            {!notifLoading && preferences.length > 0 && (
+              <div className="flex flex-wrap gap-2 mt-2">
+                <Badge variant="outline" size="xs">
+                  Billing: {countEnabled("billing", "email")}/2 emails, {countEnabled("billing", "phone")}/2 phones
+                </Badge>
+                <Badge variant="outline" size="xs">
+                  Events: {countEnabled("events", "email")}/5 emails, {countEnabled("events", "phone")}/5 phones
+                </Badge>
+                <Badge variant="outline" size="xs">
+                  Announcements: {countEnabled("announcements", "email")}/5 emails, {countEnabled("announcements", "phone")}/5 phones
+                </Badge>
+              </div>
+            )}
           </div>
+
+          {prefError && (
+            <Alert variant="destructive" onDismiss={() => setPrefError("")}>
+              {prefError}
+            </Alert>
+          )}
 
           {notifLoading ? (
             <div className="space-y-2">
               <Skeleton className="h-10" />
               <Skeleton className="h-10" />
             </div>
-          ) : contactIds.length === 0 ? (
+          ) : ownerTargetKeys.length === 0 ? (
             <EmptyState
               compact
-              description="No notification preferences found. Add emails or phone numbers in Login & Security."
+              description="No notification preferences found. Add and verify emails or phone numbers in Login & Security."
             />
           ) : (
             <div className="overflow-x-auto">
@@ -1224,14 +1301,15 @@ function NotificationsTab() {
                   </tr>
                 </thead>
                 <tbody>
-                  {contactIds.map((contactId) => {
-                    const contactPrefs = preferences.filter((p) => p.target_id === contactId);
-                    const sample = contactPrefs[0];
-                    const contactLabel = sample?.contact_value ?? contactId;
+                  {ownerTargetKeys.map((targetKey) => {
+                    const rowPrefs = ownerPrefs.filter((p) => `${p.target_type}:${p.target_id}` === targetKey);
+                    const sample = rowPrefs[0];
+                    const rawVal = sample?.contact_value ?? targetKey;
+                    const contactLabel = sample?.target_type === "phone" ? formatPhone(rawVal) : rawVal;
                     const isPrimary = sample?.is_primary ?? false;
 
                     return (
-                      <tr key={contactId} className="border-b border-white/[0.05] last:border-0">
+                      <tr key={targetKey} className="border-b border-white/[0.05] last:border-0">
                         <td className="py-3 pr-4">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm text-zinc-100 font-medium">{contactLabel}</span>
@@ -1239,7 +1317,7 @@ function NotificationsTab() {
                           </div>
                         </td>
                         {NOTIFICATION_CATEGORIES.map((cat) => {
-                          const pref = contactPrefs.find((p) => p.category === cat.key);
+                          const pref = rowPrefs.find((p) => p.category === cat.key);
                           const isSecurityPrimary = cat.key === "security" && isPrimary;
 
                           return (
@@ -1288,26 +1366,76 @@ function NotificationsTab() {
           <div>
             <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Household Contacts</h2>
             <p className="text-xs sm:text-sm text-zinc-400">
-              Other guardians manage their own notification preferences independently.
+              Choose which billing, events, and announcement notifications each household contact&apos;s email and phone receive.
             </p>
           </div>
 
-          {otherGuardians.length === 0 ? (
-            <EmptyState compact description="No other guardians in this household." />
+          {notifLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-10" />
+            </div>
+          ) : contactTargetKeys.length === 0 ? (
+            <EmptyState compact description="No household contact emails or phone numbers added yet. Add contacts in Household & Contacts." />
           ) : (
-            <div className="flex flex-col gap-2">
-              {otherGuardians.map((user) => (
-                <ListCard key={user.id}>
-                  <div>
-                    <p className="text-sm font-semibold text-zinc-100">
-                      {user.first_name} {user.last_name}
-                    </p>
-                    <p className="text-xs text-zinc-500 mt-0.5">
-                      Manages their own notification preferences.
-                    </p>
-                  </div>
-                </ListCard>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-white/[0.08]">
+                    <th className="text-left text-xs text-zinc-400 font-medium pb-2.5 pr-4 w-2/5">Household Contact</th>
+                    {CONTACT_NOTIFICATION_CATEGORIES.map((cat) => (
+                      <th key={cat.key} className="text-center text-xs text-zinc-400 font-medium pb-2.5 px-2">
+                        {cat.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {contactTargetKeys.map((targetKey) => {
+                    const rowPrefs = contactPrefs.filter((p) => `${p.target_type}:${p.target_id}` === targetKey);
+                    const sample = rowPrefs[0];
+                    const isPhone = sample?.target_type === "contact_phone";
+                    const formattedValue = sample?.contact_value
+                      ? isPhone
+                        ? formatPhone(sample.contact_value)
+                        : sample.contact_value
+                      : targetKey;
+
+                    return (
+                      <tr key={targetKey} className="border-b border-white/[0.05] last:border-0">
+                        <td className="py-3 pr-4">
+                          <div className="flex flex-col">
+                            <span className="text-sm text-zinc-100 font-medium">
+                              {sample?.contact_name || "Household Contact"}
+                            </span>
+                            <span className="text-xs text-zinc-400">
+                              {formattedValue}
+                            </span>
+                          </div>
+                        </td>
+                        {CONTACT_NOTIFICATION_CATEGORIES.map((cat) => {
+                          const pref = rowPrefs.find((p) => p.category === cat.key);
+                          return (
+                            <td key={cat.key} className="py-3 px-2 text-center">
+                              {pref ? (
+                                <div className="inline-flex items-center justify-center">
+                                  <Switch
+                                    size="sm"
+                                    checked={pref.enabled}
+                                    onChange={() => handleToggle(pref)}
+                                    aria-label={`${cat.label} notifications for ${sample?.contact_name || formattedValue}`}
+                                  />
+                                </div>
+                              ) : (
+                                <span className="text-zinc-600">—</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </CardContent>
@@ -1319,15 +1447,58 @@ function NotificationsTab() {
 // ─── HouseholdTab ─────────────────────────────────────────────────────────────
 
 function HouseholdTab({ household, fetchHousehold, loading }: { household: Household | null, fetchHousehold: () => void, loading: boolean }) {
-  
   const [isAddGuardianOpen, setIsAddGuardianOpen] = useState(false);
   const [isAddPlayerOpen, setIsAddPlayerOpen] = useState(false);
-  const [guardianToRemove, setGuardianToRemove] = useState<GuardianContact | null>(null);
-  const [playerToRemove, setPlayerToRemove] = useState<string | null>(null);
+  const [guardianToEdit, setGuardianToEdit] = useState<HouseholdContact | null>(null);
+  const [guardianToRemove, setGuardianToRemove] = useState<HouseholdContact | null>(null);
+  const [guardianToVerifyPhone, setGuardianToVerifyPhone] = useState<HouseholdContact | null>(null);
+  const [playerToEdit, setPlayerToEdit] = useState<HouseholdPlayer | null>(null);
+  const [playerToRemove, setPlayerToRemove] = useState<HouseholdPlayer | null>(null);
+
+  const people = useMemo(() => buildHouseholdPeople(household), [household]);
+  const emergencyCandidates = useMemo(
+    () => buildEmergencyContactCandidates(household),
+    [household],
+  );
+  const emergencyCandidateMap = useMemo(() => {
+    const map = new Map(emergencyCandidates.map((c) => [c.key, c]));
+    return map;
+  }, [emergencyCandidates]);
+  const playerMap = useMemo(() => {
+    const map = new Map<string, HouseholdPlayer>();
+    for (const p of household?.players || []) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [household]);
 
   const handleAddPlayerClose = () => {
     setIsAddPlayerOpen(false);
-    fetchHousehold(); // Refresh data!
+    fetchHousehold();
+  };
+
+  const renderPersonRelationshipsSummary = (personType: "user" | "player" | "contact", personId: string) => {
+    const rels = getRelationshipsForPerson(household?.relationships, personType, personId);
+    if (rels.length === 0) return null;
+
+    return (
+      <div className="flex flex-wrap gap-1.5 mt-1.5">
+        {rels.map((rel) => {
+          const isOutgoing = rel.from_type === personType && rel.from_id === personId;
+          const other = isOutgoing
+            ? resolveHouseholdPerson(people, rel.to_type, rel.to_id)
+            : resolveHouseholdPerson(people, rel.from_type, rel.from_id);
+          const label = formatRelationshipLabel(rel.relationship, rel.custom_label);
+          const otherName = other?.label || "Member";
+
+          return (
+            <Badge key={rel.id} variant="secondary" size="xs">
+              {isOutgoing ? `${label} of ${otherName}` : `${otherName} is ${label}`}
+            </Badge>
+          );
+        })}
+      </div>
+    );
   };
 
   if (loading) {
@@ -1335,6 +1506,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
       <div className="space-y-5">
         <Skeleton variant="card" className="h-36" />
         <Skeleton variant="card" className="h-36" />
+        <Skeleton variant="card" className="h-32" />
       </div>
     );
   }
@@ -1346,23 +1518,47 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
         <CardContent className="p-5 space-y-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
-              <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Notification Contacts</h2>
-              <p className="text-xs sm:text-sm text-zinc-400">Manage who receives updates for your dependents.</p>
+              <div className="flex items-center gap-2 mb-0.5">
+                <h2 className="text-base sm:text-lg font-semibold text-white">Notification Contacts</h2>
+                <Badge variant="outline" size="xs">
+                  {household?.contacts?.length ?? 0}/{MAX_HOUSEHOLD_CONTACTS}
+                </Badge>
+              </div>
+              <p className="text-xs sm:text-sm text-zinc-400">Manage trusted adults and choose which dependents each contact receives updates for.</p>
             </div>
-            <Button variant="outline" size="sm" onClick={() => setIsAddGuardianOpen(true)}>+ Add contact</Button>
+            {(household?.contacts?.length ?? 0) >= MAX_HOUSEHOLD_CONTACTS ? (
+              <CustomTooltip content={`Maximum of ${MAX_HOUSEHOLD_CONTACTS} contacts per household reached.`} align="right">
+                <span>
+                  <Button variant="outline" size="sm" disabled>+ Add contact</Button>
+                </span>
+              </CustomTooltip>
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => setIsAddGuardianOpen(true)}>+ Add contact</Button>
+            )}
           </div>
 
           {/* Primary Owner Card */}
           {household?.owner && (
             <ListCard>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm font-semibold text-zinc-100">{household.owner.first_name} {household.owner.last_name}</p>
                   <Badge size="xs">Account owner</Badge>
+                  {household.owner.gender && (
+                    <Badge variant="outline" size="xs" className="capitalize">
+                      {household.owner.gender}
+                    </Badge>
+                  )}
                 </div>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  {household.owner.emails?.find((e) => e.is_primary)?.email || household.owner.emails?.[0]?.email} &bull; {formatPhone(household.owner.phones?.find((p) => p.is_primary)?.phone || household.owner.phones?.[0]?.phone || "")}
+                  {[
+                    household.owner.emails?.find((e) => e.is_primary)?.email || household.owner.emails?.[0]?.email,
+                    formatPhone(household.owner.phones?.find((p) => p.is_primary)?.phone || household.owner.phones?.[0]?.phone || ""),
+                  ]
+                    .filter(Boolean)
+                    .join(" • ")}
                 </p>
+                {household.owner.id && renderPersonRelationshipsSummary("user", household.owner.id)}
               </div>
               <CustomTooltip content="You are the primary account owner." align="right">
                 <span>
@@ -1372,22 +1568,52 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
             </ListCard>
           )}
 
-          {/* Secondary Contacts */}
-          {household?.players?.flatMap((p) => p.contacts?.map((c) => ({ ...c, playerName: p.first_name })) || []).map((contact) => (
-            <ListCard key={contact.id}>
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-semibold text-zinc-100">{contact.first_name} {contact.last_name}</p>
-                  <Badge variant="secondary" size="xs">{contact.relationship}</Badge>
+          {/* Household Contacts */}
+          {(household?.contacts || []).map((contact) => {
+            const subscribedNames = (contact.player_ids || [])
+              .map((pid) => playerMap.get(pid)?.first_name)
+              .filter(Boolean);
+
+            return (
+              <ListCard key={contact.id}>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-zinc-100">{contact.first_name} {contact.last_name}</p>
+                    {contact.gender && (
+                      <Badge variant="outline" size="xs" className="capitalize">
+                        {contact.gender}
+                      </Badge>
+                    )}
+                    {contact.phone && (
+                      <Badge variant={contact.phone_verified ? "success" : "warning"} size="xs">
+                        {contact.phone_verified ? "Phone verified" : "Phone unverified"}
+                      </Badge>
+                    )}
+                  </div>
+                  {(contact.email || contact.phone) && (
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      {[contact.email, contact.phone ? formatPhone(contact.phone) : ""].filter(Boolean).join(" • ")}
+                    </p>
+                  )}
+                  <p className="text-xs text-emerald-400 mt-0.5">
+                    {subscribedNames.length > 0
+                      ? `Receives updates for ${subscribedNames.join(", ")}`
+                      : "Not subscribed to dependent alerts"}
+                  </p>
+                  {renderPersonRelationshipsSummary("contact", contact.id)}
                 </div>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  {contact.email} &bull; {formatPhone(contact.phone || "")}
-                </p>
-                <p className="text-xs text-emerald-400 mt-0.5">Receives updates for {contact.playerName}</p>
-              </div>
-              <Button variant="ghost-danger" size="xs" onClick={() => setGuardianToRemove(contact)}>Remove</Button>
-            </ListCard>
-          ))}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {contact.phone && !contact.phone_verified && (
+                    <Button variant="outline" size="xs" onClick={() => setGuardianToVerifyPhone(contact)}>
+                      Verify phone
+                    </Button>
+                  )}
+                  <Button variant="ghost" size="xs" onClick={() => setGuardianToEdit(contact)}>Edit</Button>
+                  <Button variant="ghost-danger" size="xs" onClick={() => setGuardianToRemove(contact)}>Remove</Button>
+                </div>
+              </ListCard>
+            );
+          })}
         </CardContent>
       </Card>
 
@@ -1404,11 +1630,40 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
 
           {household?.players?.map((dep) => (
             <ListCard key={dep.id}>
-              <div>
-                <p className="text-sm font-semibold text-zinc-100">{dep.first_name} {dep.last_name}</p>
-                <p className="text-xs text-zinc-400">Graduation Year {dep.graduation_year}</p>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-semibold text-zinc-100">{dep.first_name} {dep.last_name}</p>
+                  {dep.gender && (
+                    <Badge variant="outline" size="xs" className="capitalize">
+                      {dep.gender}
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-400">
+                  {dep.graduation_year ? `Graduation Year ${dep.graduation_year}` : "Graduation year not set"}
+                </p>
+                {dep.emergency_contacts && dep.emergency_contacts.length > 0 ? (
+                  <p className="text-[11px] text-zinc-400 mt-1">
+                    Emergency contacts:{" "}
+                    {[...dep.emergency_contacts]
+                      .sort((a, b) => a.priority - b.priority)
+                      .map((em) => {
+                        const info = emergencyCandidateMap.get(`${em.contact_type}:${em.contact_id}`);
+                        return `${em.priority}. ${info?.label || "Contact"}${info?.phone ? ` (${formatPhone(info.phone)})` : ""}`;
+                      })
+                      .join(" • ")}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-amber-400 mt-1">
+                    Emergency contact required — click Edit to assign.
+                  </p>
+                )}
+                {renderPersonRelationshipsSummary("player", dep.id)}
               </div>
-              <Button variant="ghost-danger" size="xs" onClick={() => setPlayerToRemove(dep.first_name)}>Remove</Button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button variant="ghost" size="xs" onClick={() => setPlayerToEdit(dep)}>Edit</Button>
+                <Button variant="ghost-danger" size="xs" onClick={() => setPlayerToRemove(dep)}>Remove</Button>
+              </div>
             </ListCard>
           ))}
           {(!household?.players || household.players.length === 0) && (
@@ -1417,11 +1672,49 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
         </CardContent>
       </Card>
 
-      <AddGuardianModal isOpen={isAddGuardianOpen} onClose={() => { setIsAddGuardianOpen(false); fetchHousehold(); }} players={household?.players || []} />
-      <RemoveGuardianModal isOpen={!!guardianToRemove} onClose={() => setGuardianToRemove(null)} contact={guardianToRemove} />
-      
-      <AddPlayerModal isOpen={isAddPlayerOpen} onClose={handleAddPlayerClose} householdId={household?.id} />
-      <RemovePlayerModal isOpen={!!playerToRemove} onClose={() => setPlayerToRemove(null)} playerName={playerToRemove || ""} />
+      <AddGuardianModal
+        isOpen={isAddGuardianOpen}
+        onClose={() => { setIsAddGuardianOpen(false); fetchHousehold(); }}
+        household={household}
+      />
+      <EditGuardianModal
+        isOpen={!!guardianToEdit}
+        onClose={() => { setGuardianToEdit(null); fetchHousehold(); }}
+        household={household}
+        contact={guardianToEdit}
+      />
+      <RemoveGuardianModal
+        isOpen={!!guardianToRemove}
+        onClose={() => { setGuardianToRemove(null); fetchHousehold(); }}
+        householdId={household?.id}
+        contact={guardianToRemove}
+      />
+      <VerifyHouseholdContactPhoneModal
+        isOpen={!!guardianToVerifyPhone}
+        onClose={() => { setGuardianToVerifyPhone(null); fetchHousehold(); }}
+        householdId={household?.id}
+        contact={guardianToVerifyPhone}
+      />
+
+      <AddPlayerModal
+        isOpen={isAddPlayerOpen}
+        onClose={handleAddPlayerClose}
+        household={household}
+        householdId={household?.id}
+      />
+      <EditPlayerModal
+        isOpen={!!playerToEdit}
+        onClose={() => { setPlayerToEdit(null); fetchHousehold(); }}
+        household={household}
+        householdId={household?.id}
+        player={playerToEdit}
+      />
+      <RemovePlayerModal
+        isOpen={!!playerToRemove}
+        onClose={() => { setPlayerToRemove(null); fetchHousehold(); }}
+        householdId={household?.id}
+        player={playerToRemove}
+      />
     </div>
   );
 }

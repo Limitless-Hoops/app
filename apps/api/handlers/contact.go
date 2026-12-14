@@ -336,6 +336,19 @@ func DeletePhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot delete the only phone on the account"})
 	}
 
+	// Guard: if this is the user's last verified phone and they are an emergency contact, block deletion
+	if target.IsVerified {
+		var otherVerifiedCount int64
+		database.DB.Model(&models.UserPhone{}).Where("user_id = ? AND id <> ? AND is_verified = ?", userID, target.ID, true).Count(&otherVerifiedCount)
+		if otherVerifiedCount == 0 {
+			var emCount int64
+			database.DB.Model(&models.PlayerEmergencyContact{}).Where("contact_type = 'user' AND contact_id = ?", userID).Count(&emCount)
+			if emCount > 0 {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot delete your only verified phone while you are assigned as an emergency contact"})
+			}
+		}
+	}
+
 	database.DB.Where("target_id = ? AND target_type = ?", target.ID, "phone").Delete(&models.NotificationPreference{})
 	database.DB.Where("target_id = ? AND target_type = ?", target.ID, "phone").Delete(&models.ContactVerification{})
 	if err := database.DB.Delete(&target).Error; err != nil {
@@ -446,6 +459,9 @@ func VerifyEmail(c *fiber.Ctx) error {
 			}
 		}
 		target.IsVerified = true
+		if err := ensureNotificationPrefsForTargetTx(tx, userID, "email", target.ID); err != nil {
+			return err
+		}
 		return tx.Delete(ver).Error
 	})
 	if txErr != nil {
@@ -539,6 +555,9 @@ func VerifyPhone(c *fiber.Ctx) error {
 			}
 		}
 		target.IsVerified = true
+		if err := ensureNotificationPrefsForTargetTx(tx, userID, "phone", target.ID); err != nil {
+			return err
+		}
 		return tx.Delete(ver).Error
 	})
 	if txErr != nil {

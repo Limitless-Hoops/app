@@ -327,6 +327,7 @@ func TestLinkResultStrictModeExclusivityAndOnboardingOverride(t *testing.T) {
 		"parent": map[string]interface{}{
 			"first_name":                     "Sam",
 			"last_name":                      "Hoops",
+			"gender":                         "female",
 			"email":                          customPrimary,
 			"phone":                          fmt.Sprintf("+155501%05d", time.Now().UnixNano()%100000),
 			"dob":                            "1990-01-01",
@@ -494,6 +495,7 @@ func TestPrepareOnboardingEmailBeforeHousehold(t *testing.T) {
 		"parent": map[string]interface{}{
 			"first_name":                     "Jordan",
 			"last_name":                      "Hoops",
+			"gender":                         "male",
 			"email":                          chosenEmail,
 			"phone":                          uniquePhone,
 			"dob":                            "1990-01-01",
@@ -606,6 +608,7 @@ func TestPrepareOnboardingEmailAndPhoneAndStagedEdits(t *testing.T) {
 		"parent": map[string]interface{}{
 			"first_name":                     "Chris",
 			"last_name":                      "Hoops",
+			"gender":                         "male",
 			"email":                          newPrimaryEmail,
 			"phone":                          phone1,
 			"dob":                            "1990-02-02",

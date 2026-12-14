@@ -37,6 +37,8 @@ function normalizeUser(
     first_name: raw?.first_name,
     last_name: raw?.last_name,
     dob: raw?.dob,
+    gender: raw?.gender,
+    referral_code: raw?.referral_code,
     emails,
     phones,
     connections,

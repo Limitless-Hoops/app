@@ -62,6 +62,8 @@ export interface AuthUserContact {
 
 // Normalized user shape used by the frontend. `email` is derived from the
 // primary entry of `emails` so consumers don't have to dig.
+export type GenderOption = "male" | "female";
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -70,6 +72,8 @@ export interface AuthUser {
   first_name?: string;
   last_name?: string;
   dob?: string;
+  gender?: GenderOption | "";
+  referral_code?: string;
   emails?: AuthUserContact[];
   phones?: AuthUserContact[];
   connections?: ConnectedAccount[];
@@ -109,6 +113,8 @@ export interface RawUser {
   first_name?: string;
   last_name?: string;
   dob?: string;
+  gender?: GenderOption | "";
+  referral_code?: string;
   emails?: AuthUserContact[];
   phones?: AuthUserContact[];
 }
@@ -119,9 +125,52 @@ export interface HouseholdPlayerContact {
   player_id: string;
   first_name: string;
   last_name: string;
+  dob?: string;
+  gender?: GenderOption | "";
   relationship?: string;
   email?: string;
   phone?: string;
+}
+
+export interface HouseholdContact {
+  id: string;
+  household_id: string;
+  first_name: string;
+  last_name: string;
+  dob?: string;
+  gender?: GenderOption | "";
+  email?: string;
+  phone?: string;
+  phone_verified?: boolean;
+  receive_sms?: boolean;
+  receive_email?: boolean;
+  player_ids?: string[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PlayerEmergencyContact {
+  id: string;
+  household_id: string;
+  player_id: string;
+  contact_type: "user" | "contact";
+  contact_id: string;
+  priority: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PersonRelationship {
+  id: string;
+  household_id: string;
+  from_type: "user" | "player" | "contact";
+  from_id: string;
+  to_type: "user" | "player" | "contact";
+  to_id: string;
+  relationship: "parent_guardian" | "grandparent" | "aunt_uncle" | "sibling" | "other" | string;
+  custom_label?: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface HouseholdPlayer {
@@ -129,11 +178,13 @@ export interface HouseholdPlayer {
   first_name: string;
   last_name: string;
   dob?: string;
+  gender?: GenderOption | "";
   email?: string;
   phone?: string;
   status?: string;
   graduation_year?: string;
   contacts?: HouseholdPlayerContact[];
+  emergency_contacts?: PlayerEmergencyContact[];
 }
 
 export interface Household {
@@ -143,6 +194,8 @@ export interface Household {
   updated_at?: string;
   owner?: RawUser;
   players?: HouseholdPlayer[];
+  contacts?: HouseholdContact[];
+  relationships?: PersonRelationship[];
 }
 
 // ── Token storage ────────────────────────────────────────────────────────────
