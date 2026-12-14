@@ -251,8 +251,31 @@ func TestNotificationDispatcherAndEvents(t *testing.T) {
 	if !strings.Contains(joinedBilling, primEmail.Email) || !strings.Contains(joinedBilling, contact.Email) {
 		t.Fatalf("expected billing emails to include owner and opted-in household contact, got %v", cap.billingEmails)
 	}
+	if len(cap.smsTargets) != 0 {
+		t.Fatalf("expected 0 SMS for routine checkout completion, got %v", cap.smsTargets)
+	}
+
+	// Urgent invoice.payment_failed DOES trigger billing SMS to opted-in contact
+	failPayload, _ := json.Marshal(map[string]interface{}{
+		"id":          stripeEventIDs[1],
+		"api_version": "2023-10-16",
+		"created":     now.Unix(),
+		"type":        "invoice.payment_failed",
+		"data": map[string]interface{}{
+			"object": map[string]interface{}{
+				"id":         "in_test_" + uid[:8],
+				"customer":   stripeCustomerID,
+				"amount_due": 12500,
+			},
+		},
+	})
+	reqFail := httptest.NewRequest(http.MethodPost, "/api/stripe/webhook", bytes.NewReader(failPayload))
+	reqFail.Header.Set("Stripe-Signature", signStripeTestPayload(secret, failPayload))
+	if respFail, failErr := app.Test(reqFail); failErr != nil || respFail.StatusCode != http.StatusOK {
+		t.Fatalf("HandleStripeWebhook payment_failed error: err=%v status=%d", failErr, respFail.StatusCode)
+	}
 	if len(cap.smsTargets) != 1 || !strings.HasPrefix(cap.smsTargets[0], contact.Phone+"|") {
-		t.Fatalf("expected billing SMS ONLY to opted-in contact %s (owner phone billing is OFF), got %v", contact.Phone, cap.smsTargets)
+		t.Fatalf("expected urgent payment_failed SMS ONLY to opted-in contact %s, got %v", contact.Phone, cap.smsTargets)
 	}
 
 	// 3. Household contact designation notice when allow_recovery flips false -> true

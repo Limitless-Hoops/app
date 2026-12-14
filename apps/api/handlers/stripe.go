@@ -148,6 +148,7 @@ func processStripeEvent(event stripe.Event, objectID string) {
 					Summary:     summary,
 					ActionLabel: "Update Payment Method",
 					ActionHref:  "/account?tab=billing",
+					AllowSMS:    true,
 				})
 			}
 		}

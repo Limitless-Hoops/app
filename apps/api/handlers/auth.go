@@ -315,6 +315,11 @@ func VerifyAuthOTP(c *fiber.Ctx) error {
 	}
 
 	_ = database.DB.Preload("Emails").Preload("Phones").First(&user, "id = ?", user.ID)
+	if enforceExpiredDeletion(user) {
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{
+			"error": "This account completed its scheduled deletion and any prior memberships were permanently voided. Sign up again to create a new account.",
+		})
+	}
 	sessionEmail := primaryEmailForUser(user.ID)
 	sessionPhone := primaryPhoneForUser(user.ID)
 	if authMethod == "phone" && identifier != "" {
@@ -323,26 +328,11 @@ func VerifyAuthOTP(c *fiber.Ctx) error {
 		sessionEmail = identifier
 	}
 
-	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, sessionEmail, sessionPhone, authMethod, "manual")
+	accessToken, rawRefresh, meta, err := createPersistedSession(c, user.ID, sessionEmail, sessionPhone, authMethod, "manual")
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
 	}
-
-	rawRefresh, refreshHash := auth.GenerateRefreshToken()
-	rt := models.RefreshToken{
-		ID:           uuid.New().String(),
-		UserID:       user.ID,
-		TokenHash:    refreshHash,
-		AuthMethod:   authMethod,
-		Provider:     "manual",
-		SessionEmail: sessionEmail,
-		SessionPhone: sessionPhone,
-		ExpiresAt:    time.Now().Add(auth.RefreshTokenTTL()),
-		CreatedAt:    time.Now(),
-	}
-	if err := database.DB.Create(&rt).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
-	}
+	recordSignInActivity(user.ID, authMethod, "manual", meta)
 
 	// Include household (if any) so the client knows whether onboarding is needed.
 	household := loadHouseholdForUser(user.ID)
@@ -387,6 +377,12 @@ func RefreshToken(c *fiber.Ctx) error {
 	if err := database.DB.First(&user, "id = ?", rt.UserID).Error; err != nil {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Account no longer exists"})
 	}
+	if enforceExpiredDeletion(user) {
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Account permanently deleted"})
+	}
+	if user.AccountStatus == "disabled" || user.AccountStatus == "pending_deletion" {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Account is inactive. Please sign in to reactivate."})
+	}
 
 	email := rt.SessionEmail
 	if email == "" {
@@ -404,7 +400,15 @@ func RefreshToken(c *fiber.Ctx) error {
 	if provider == "" {
 		provider = "manual"
 	}
-	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, email, phone, authMethod, provider)
+	now := time.Now().UTC()
+	meta := extractSessionMetadata(c)
+	_ = database.DB.Model(&rt).Updates(map[string]interface{}{
+		"last_used_at": &now,
+		"ip_address":   firstNonEmpty(meta.IPAddress, rt.IPAddress),
+		"device_label": firstNonEmpty(meta.DeviceLabel, rt.DeviceLabel),
+		"location":     firstNonEmpty(meta.Location, rt.Location),
+	}).Error
+	accessToken, err := auth.IssueAccessTokenForSession(user.ID, email, phone, authMethod, provider, rt.ID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not refresh"})
 	}
@@ -412,7 +416,6 @@ func RefreshToken(c *fiber.Ctx) error {
 }
 
 // Logout handles POST /api/auth/logout. Revokes the provided refresh token.
-// Access tokens remain valid until expiry (stateless); the client discards them.
 func Logout(c *fiber.Ctx) error {
 	var req struct {
 		RefreshToken string `json:"refresh_token"`
@@ -422,9 +425,18 @@ func Logout(c *fiber.Ctx) error {
 	}
 	raw := strings.TrimSpace(req.RefreshToken)
 	if raw != "" {
-		database.DB.Model(&models.RefreshToken{}).
-			Where("token_hash = ?", auth.HashToken(raw)).
-			UpdateColumn("revoked", true)
+		var rt models.RefreshToken
+		if err := database.DB.Where("token_hash = ?", auth.HashToken(raw)).First(&rt).Error; err == nil {
+			database.DB.Model(&rt).UpdateColumn("revoked", true)
+			detail := firstNonEmpty(rt.DeviceLabel, describeSignInMethod(rt.AuthMethod, rt.Provider))
+			recordAccountActivityEvent(NotificationDispatchInput{
+				UserID:   rt.UserID,
+				Category: "account",
+				Priority: "low",
+				Title:    "Signed out",
+				Summary:  "Signed out from " + detail,
+			})
+		}
 	}
 	return c.JSON(fiber.Map{"ok": true})
 }

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -283,6 +284,22 @@ func UpdateNotificationPreference(c *fiber.Ctx) error {
 	if err := database.DB.Model(&pref).Update("enabled", req.Enabled).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update preference"})
 	}
+
+	statusWord := "disabled"
+	if req.Enabled {
+		statusWord = "enabled"
+	}
+	catLabel := pref.Category
+	if len(catLabel) > 0 {
+		catLabel = strings.ToUpper(catLabel[:1]) + catLabel[1:]
+	}
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:   userID,
+		Category: "account",
+		Priority: "low",
+		Title:    "Notification preferences updated",
+		Summary:  fmt.Sprintf("%s notifications %s.", catLabel, statusWord),
+	})
 
 	return c.JSON(fiber.Map{"message": "Preference updated", "enabled": req.Enabled})
 }

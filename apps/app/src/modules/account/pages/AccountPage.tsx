@@ -25,12 +25,15 @@ import {
   dismissOAuthLinkResult,
   fetchAuthConfig,
   fetchMyConnections,
+  fetchMySessions,
   fetchNotificationEvents,
   fetchOAuthLinkResult,
   fetchOAuthProviders,
   fetchRecoveryCodesStatus,
   navigateExternal,
   regenerateRecoveryCodes,
+  revokeOtherSessions,
+  revokeSession,
   startProviderConnection,
   type ConnectedAccount,
   type Household,
@@ -41,6 +44,7 @@ import {
   type OAuthProviderId,
   type OAuthProviderInfo,
   type RecoveryCodesStatus,
+  type SessionActivityItem,
 } from "@/lib/api";
 import {
   buildEmergencyContactCandidates,
@@ -56,6 +60,7 @@ import { AccountRecommendationsSection } from "@/modules/account/components/Acco
 import { OAuthProviderIcon } from "@/modules/auth/components/OAuthProviderIcon";
 
 import { DisconnectSocialModal } from "@/modules/account/components/modals/DisconnectSocialModal";
+import { DisableAccountModal } from "@/modules/account/components/modals/DisableAccountModal";
 import { SecondaryContactModal } from "@/modules/account/components/modals/SecondaryContactModal";
 import { VerifyContactModal } from "@/modules/account/components/modals/VerifyContactModal";
 import {
@@ -76,6 +81,7 @@ const TABS = [
   { id: "security", label: "Login & Security" },
   { id: "household", label: "Household & Contacts" },
   { id: "notifications", label: "Notifications" },
+  { id: "activity", label: "Your Activity" },
   { id: "billing", label: "Subscription & Billing" },
   { id: "advanced", label: "Advanced" },
 ];
@@ -1263,14 +1269,10 @@ const EVENT_CATEGORY_META: Record<
 
 function NotificationsTab() {
   const { session } = useAuth();
-  const navigate = useNavigate();
-  const { items: centerItems, unreadCount } = useNotificationCenter();
 
   const [preferences, setPreferences] = useState<NotificationPreference[]>([]);
   const [notifLoading, setNotifLoading] = useState(false);
   const [prefError, setPrefError] = useState("");
-  const [events, setEvents] = useState<NotificationEventRecord[]>([]);
-  const [eventsLoading, setEventsLoading] = useState(false);
 
   const renderCategoryHeader = (cat: NotificationCategoryDef) => (
     <th key={cat.key} className="text-center text-xs text-zinc-400 font-medium pb-2.5 px-2">
@@ -1289,23 +1291,17 @@ function NotificationsTab() {
     const fetchData = async () => {
       if (!session?.access_token) return;
       setNotifLoading(true);
-      setEventsLoading(true);
       try {
-        const [prefRes, eventRows] = await Promise.all([
-          apiFetch("/api/users/me/notifications"),
-          fetchNotificationEvents(),
-        ]);
+        const prefRes = await apiFetch("/api/users/me/notifications");
         if (prefRes.ok) setPreferences(await prefRes.json());
-        setEvents(eventRows);
       } catch (err) {
-        console.error("Failed to fetch notification settings:", err);
+        console.error("Failed to fetch notification preferences:", err);
       } finally {
         setNotifLoading(false);
-        setEventsLoading(false);
       }
     };
     fetchData();
-  }, [session?.access_token, centerItems.length, unreadCount]);
+  }, [session?.access_token]);
 
   const handleToggle = async (pref: NotificationPreference) => {
     // Security notifications on the primary contact cannot be disabled
@@ -1548,15 +1544,213 @@ function NotificationsTab() {
           )}
         </CardContent>
       </Card>
+    </div>
+  );
+}
 
-      {/* Section 3 — Recent Notification Activity */}
-      <Card data-setting-id="recent-notification-activity" variant="glass">
+// ─── ActivityTab ──────────────────────────────────────────────────────────────
+
+function ActivityTab() {
+  const { session } = useAuth();
+  const navigate = useNavigate();
+  const { items: centerItems, unreadCount } = useNotificationCenter();
+
+  const [sessions, setSessions] = useState<SessionActivityItem[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [events, setEvents] = useState<NotificationEventRecord[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<"all" | NotificationEventRecord["category"]>("all");
+
+  const loadActivity = useCallback(async () => {
+    if (!session?.access_token) return;
+    setSessionsLoading(true);
+    setEventsLoading(true);
+    try {
+      const [sessRes, eventRows] = await Promise.all([
+        fetchMySessions(),
+        fetchNotificationEvents(),
+      ]);
+      setSessions(sessRes.sessions);
+      setEvents(eventRows);
+    } catch (err) {
+      console.error("Failed to load account activity:", err);
+    } finally {
+      setSessionsLoading(false);
+      setEventsLoading(false);
+    }
+  }, [session?.access_token]);
+
+  useEffect(() => {
+    if (!session?.access_token) return;
+    let active = true;
+    const run = async () => {
+      const [sessRes, eventRows] = await Promise.all([
+        fetchMySessions(),
+        fetchNotificationEvents(),
+      ]);
+      if (!active) return;
+      setSessions(sessRes.sessions);
+      setEvents(eventRows);
+      setSessionsLoading(false);
+      setEventsLoading(false);
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [session?.access_token, centerItems.length, unreadCount]);
+
+  const filteredEvents = useMemo(
+    () =>
+      categoryFilter === "all"
+        ? events
+        : events.filter((ev) => ev.category === categoryFilter),
+    [categoryFilter, events],
+  );
+
+  const otherActiveCount = sessions.filter((s) => s.status === "active" && !s.is_current).length;
+
+  return (
+    <div className="space-y-5">
+      {/* Section 1 — Active Sessions & Devices */}
+      <Card data-setting-id="sessions" variant="glass">
         <CardContent className="p-5 space-y-4">
-          <div>
-            <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Recent Notification Activity</h2>
-            <p className="text-xs sm:text-sm text-zinc-400">
-              Audit trail of security, household contact, and Stripe billing alerts delivered across your enabled channels.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">
+                Active Sessions &amp; Devices
+              </h2>
+              <p className="text-xs sm:text-sm text-zinc-400">
+                Inspect signed-in devices, IP addresses, and locations. Signing out a session revokes access immediately.
+              </p>
+            </div>
+            {otherActiveCount > 0 && (
+              <Button
+                size="xs"
+                variant="outline"
+                loading={revokingSessionId === "others"}
+                onClick={async () => {
+                  setRevokingSessionId("others");
+                  const ok = await revokeOtherSessions();
+                  setRevokingSessionId(null);
+                  if (ok) {
+                    await loadActivity();
+                  }
+                }}
+              >
+                Sign out other sessions ({otherActiveCount})
+              </Button>
+            )}
+          </div>
+
+          {sessionsLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-14" />
+              <Skeleton className="h-14" />
+            </div>
+          ) : sessions.length === 0 ? (
+            <EmptyState compact description="No sign-in sessions recorded yet." />
+          ) : (
+            <div className="space-y-2.5">
+              {sessions.map((sess) => {
+                const methodLabel =
+                  sess.provider && sess.provider !== "manual"
+                    ? sess.provider.charAt(0).toUpperCase() + sess.provider.slice(1)
+                    : sess.auth_method === "phone"
+                    ? "Phone"
+                    : sess.auth_method === "recovery"
+                    ? "Recovery"
+                    : "Email";
+                const identityLabel =
+                  sess.session_email || (sess.session_phone ? formatPhone(sess.session_phone) : "");
+
+                return (
+                  <ListCard key={sess.id} layout="stacked">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between w-full gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-white">
+                            {sess.device_label || "Web Browser"}
+                          </span>
+                          <Badge variant="secondary" size="xs">
+                            {methodLabel}
+                          </Badge>
+                          {sess.is_current ? (
+                            <Badge variant="success" size="xs">Current Session</Badge>
+                          ) : sess.status === "active" ? (
+                            <Badge variant="outline" size="xs">Active</Badge>
+                          ) : sess.status === "revoked" ? (
+                            <Badge variant="secondary" size="xs">Signed out</Badge>
+                          ) : (
+                            <Badge variant="secondary" size="xs">Expired</Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          {[
+                            identityLabel,
+                            sess.location,
+                            sess.ip_address ? `IP ${sess.ip_address}` : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </p>
+                        <p className="text-[11px] text-zinc-500">
+                          Signed in {new Date(sess.created_at).toLocaleString()}
+                          {sess.last_used_at
+                            ? ` • Last active ${new Date(sess.last_used_at).toLocaleString()}`
+                            : ""}
+                        </p>
+                      </div>
+                      {sess.status === "active" && !sess.is_current && (
+                        <Button
+                          size="xs"
+                          variant="ghost-danger"
+                          className="shrink-0"
+                          loading={revokingSessionId === sess.id}
+                          onClick={async () => {
+                            setRevokingSessionId(sess.id);
+                            const ok = await revokeSession(sess.id);
+                            setRevokingSessionId(null);
+                            if (ok) {
+                              await loadActivity();
+                            }
+                          }}
+                        >
+                          Sign out
+                        </Button>
+                      )}
+                    </div>
+                  </ListCard>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Section 2 — Account Activity Log */}
+      <Card data-setting-id="account-activity-log" variant="glass">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Account Activity Log</h2>
+              <p className="text-xs sm:text-sm text-zinc-400">
+                Chronological history of sign-ins, sign-outs, security changes, household updates, and membership billing events.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(["all", "security", "account", "billing"] as const).map((cat) => (
+                <Button
+                  key={cat}
+                  size="xs"
+                  variant={categoryFilter === cat ? "primary" : "outline"}
+                  onClick={() => setCategoryFilter(cat)}
+                >
+                  {cat === "all" ? "All" : EVENT_CATEGORY_META[cat].label}
+                </Button>
+              ))}
+            </div>
           </div>
 
           {eventsLoading ? (
@@ -1564,14 +1758,14 @@ function NotificationsTab() {
               <Skeleton className="h-14" />
               <Skeleton className="h-14" />
             </div>
-          ) : events.length === 0 ? (
+          ) : filteredEvents.length === 0 ? (
             <EmptyState
               compact
-              description="No recent security, household, or billing notifications have been recorded yet."
+              description="No account activity has been recorded for this filter yet."
             />
           ) : (
             <div className="space-y-2.5">
-              {events.map((ev) => {
+              {filteredEvents.map((ev) => {
                 const meta = EVENT_CATEGORY_META[ev.category] ?? EVENT_CATEGORY_META.account;
                 return (
                   <div
@@ -1584,7 +1778,7 @@ function NotificationsTab() {
                           {meta.label}
                         </Badge>
                         {!ev.read_at && (
-                          <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-label="Unread notification" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-label="Unread activity" />
                         )}
                         <span className="text-sm font-medium text-white truncate">{ev.title}</span>
                       </div>
@@ -1990,6 +2184,7 @@ function BillingTab({ household }: { household: Household | null }) {
 // ─── AdvancedTab ──────────────────────────────────────────────────────────────
 
 function AdvancedTab() {
+  const [isDisableOpen, setIsDisableOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
   return (
@@ -1997,20 +2192,59 @@ function AdvancedTab() {
       <CardContent className="p-5 space-y-4">
         <div>
           <h2 className="text-base sm:text-lg font-semibold text-red-400 mb-0.5">Danger Zone</h2>
-          <p className="text-xs sm:text-sm text-zinc-400">Irreversible and destructive actions.</p>
+          <p className="text-xs sm:text-sm text-zinc-400">
+            Choose whether to temporarily pause access or permanently delete your account after a 14-day safety cooldown.
+          </p>
+        </div>
+
+        {/* Clear comparison: Disable vs Delete */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="rounded-lg border border-amber-500/25 bg-amber-950/15 p-3.5 space-y-1.5">
+            <p className="font-semibold text-amber-300">Disable Account (Reversible)</p>
+            <ul className="list-disc pl-4 space-y-1 text-zinc-400">
+              <li>Signs you out everywhere until you sign back in to reactivate.</li>
+              <li>Keeps your profile, dependents, contacts, and active memberships intact.</li>
+              <li>Does not cancel membership billing (manage renewals in Subscription &amp; Billing).</li>
+            </ul>
+          </div>
+          <div className="rounded-lg border border-red-500/25 bg-red-950/15 p-3.5 space-y-1.5">
+            <p className="font-semibold text-red-300">Delete Account (Permanent after 14-day cooldown)</p>
+            <ul className="list-disc pl-4 space-y-1 text-zinc-400">
+              <li>Signs you out immediately and gives you 14 days to sign in and cancel.</li>
+              <li>Erases personal, dependent, and household data once the cooldown finishes.</li>
+              <li>
+                <strong className="text-red-200">Voids all memberships permanently</strong> — you cannot get them back without creating a new account and purchasing a new membership.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div data-setting-id="advanced-disable-account" className="border border-amber-500/25 bg-amber-950/20 rounded-lg p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">Disable Account</h3>
+            <p className="text-xs text-zinc-400 mt-0.5 max-w-md">
+              Temporarily pause access while keeping your household records and memberships safe. Reactivate anytime by signing back in.
+            </p>
+          </div>
+          <Button variant="warning" size="sm" onClick={() => setIsDisableOpen(true)} className="shrink-0">
+            Disable account
+          </Button>
         </div>
 
         <div data-setting-id="advanced-danger" className="border border-red-500/25 bg-red-950/20 rounded-lg p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">Delete Account</h3>
             <p className="text-xs text-zinc-400 mt-0.5 max-w-md">
-              This action will permanently delete your account and archive all dependent data. You will immediately lose access to the platform.
+              Starts a 14-day cooldown before permanently erasing your account and voiding all memberships.
             </p>
           </div>
-          <Button variant="destructive" size="sm" onClick={() => setIsDeleteOpen(true)} className="shrink-0">Delete account</Button>
+          <Button variant="destructive" size="sm" onClick={() => setIsDeleteOpen(true)} className="shrink-0">
+            Delete account
+          </Button>
         </div>
       </CardContent>
 
+      <DisableAccountModal isOpen={isDisableOpen} onClose={() => setIsDisableOpen(false)} />
       <DeleteAccountModal isOpen={isDeleteOpen} onClose={() => setIsDeleteOpen(false)} />
     </Card>
   );
@@ -2162,6 +2396,7 @@ export default function AccountPage() {
             {activeTab === "security"       && <SecurityTab linkCode={linkCode} onClearLinkCode={clearLinkCode} />}
             {activeTab === "household"      && <HouseholdTab household={household} fetchHousehold={fetchHousehold} loading={loading} />}
             {activeTab === "notifications"  && <NotificationsTab />}
+            {activeTab === "activity"       && <ActivityTab />}
             {activeTab === "billing"        && <BillingTab household={household} />}
             {activeTab === "advanced"       && <AdvancedTab />}
           </div>

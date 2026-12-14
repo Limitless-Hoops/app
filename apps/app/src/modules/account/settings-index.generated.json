@@ -58,6 +58,19 @@
     ]
   },
   {
+    "id": "tab-activity",
+    "tabId": "activity",
+    "tabLabel": "Your Activity",
+    "title": "Your Activity",
+    "description": "Open the Your Activity settings tab",
+    "kind": "tab",
+    "targetSelector": "[role=\"tab\"]",
+    "matchText": "Your Activity",
+    "keywords": [
+      "activity"
+    ]
+  },
+  {
     "id": "personal-info",
     "tabId": "billing",
     "tabLabel": "Subscription & Billing",
@@ -425,21 +438,42 @@
     ]
   },
   {
-    "id": "recent-notification-activity",
-    "tabId": "notifications",
-    "tabLabel": "Notifications",
-    "title": "Recent Notification Activity",
-    "description": "Audit trail of security, household contact, and Stripe billing alerts delivered across your enabled channels.",
+    "id": "sessions",
+    "tabId": "activity",
+    "tabLabel": "Your Activity",
+    "title": "Active Sessions & Devices",
+    "description": "Inspect signed-in devices, IP addresses, and locations. Signing out a session revokes access immediately.",
     "kind": "section",
-    "targetId": "recent-notification-activity",
-    "matchText": "Recent Notification Activity",
+    "targetId": "sessions",
+    "matchText": "Active Sessions & Devices",
+    "keywords": [
+      "active sessions",
+      "login history",
+      "login logs",
+      "devices",
+      "ip address",
+      "location",
+      "sign out other sessions",
+      "current session"
+    ]
+  },
+  {
+    "id": "account-activity-log",
+    "tabId": "activity",
+    "tabLabel": "Your Activity",
+    "title": "Account Activity Log",
+    "description": "Chronological history of sign-ins, sign-outs, security changes, household updates, and membership billing events.",
+    "kind": "section",
+    "targetId": "account-activity-log",
+    "matchText": "Account Activity Log",
     "keywords": [
       "activity log",
-      "notification history",
-      "alerts",
+      "your activity",
+      "audit trail",
+      "sign ins",
+      "sign outs",
       "security log",
-      "billing alerts",
-      "delivery channels"
+      "billing alerts"
     ]
   },
   {
@@ -463,14 +497,32 @@
     "tabId": "advanced",
     "tabLabel": "Advanced",
     "title": "Danger Zone",
-    "description": "Irreversible and destructive actions.",
+    "description": "Choose whether to temporarily pause access or permanently delete your account after a 14-day safety cooldown.",
     "kind": "section",
     "matchText": "Danger Zone",
     "keywords": [
+      "disable account",
       "delete account",
       "close account",
       "permanent deletion",
-      "erase data"
+      "erase data",
+      "cooldown"
+    ]
+  },
+  {
+    "id": "setting-advanced-disable-account",
+    "tabId": "advanced",
+    "tabLabel": "Advanced",
+    "title": "Disable Account",
+    "description": "Temporarily pause access while keeping your household records and memberships safe. Reactivate anytime by signing back in.",
+    "kind": "section",
+    "targetId": "advanced-disable-account",
+    "matchText": "Disable Account",
+    "keywords": [
+      "pause account",
+      "deactivate",
+      "temporarily disable",
+      "reactivate"
     ]
   },
   {
@@ -478,15 +530,16 @@
     "tabId": "advanced",
     "tabLabel": "Advanced",
     "title": "Delete Account",
-    "description": "This action will permanently delete your account and archive all dependent data. You will immediately lose access to the platform.",
+    "description": "Starts a 14-day cooldown before permanently erasing your account and voiding all memberships.",
     "kind": "section",
     "targetId": "advanced-danger",
     "matchText": "Delete Account",
     "keywords": [
       "remove account",
       "close account",
-      "deactivate",
-      "erase account"
+      "erase account",
+      "void membership",
+      "cooldown"
     ]
   }
 ]

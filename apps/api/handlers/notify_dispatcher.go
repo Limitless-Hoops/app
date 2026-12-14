@@ -23,10 +23,13 @@ type NotificationDispatchInput struct {
 	Priority     string // "high" | "medium" | "low"
 	Title        string
 	Summary      string
-	Detail       string
-	SMSMessage   string
-	ActionLabel  string
-	ActionHref   string
+	Detail          string
+	SMSMessage      string
+	ActionLabel     string
+	ActionHref      string
+	EmailActionHref string
+	AllowSMS        bool
+	HideFromBell    bool
 }
 
 type notifyDeliveryHooks struct {
@@ -179,6 +182,35 @@ func resolveNotificationRecipients(userID, prefCategory string) ([]string, []str
 	return emails, phones
 }
 
+// recordAccountActivityEvent persists an in-app activity log entry visible in
+// Your Activity without triggering email/SMS notifications.
+func recordAccountActivityEvent(in NotificationDispatchInput) {
+	if database.DB == nil || strings.TrimSpace(in.UserID) == "" || strings.TrimSpace(in.Title) == "" {
+		return
+	}
+	cat, _ := resolveEventCategoryAndPref(in.Category, in.PrefCategory)
+	priority := resolveNotificationPriority(in.Priority)
+	now := time.Now().UTC()
+
+	ev := models.NotificationEvent{
+		ID:                "evt-" + uuid.New().String(),
+		UserID:            in.UserID,
+		Category:          cat,
+		Priority:          priority,
+		Title:             strings.TrimSpace(in.Title),
+		Summary:           strings.TrimSpace(in.Summary),
+		ActionLabel:       strings.TrimSpace(in.ActionLabel),
+		ActionHref:        strings.TrimSpace(in.ActionHref),
+		ChannelsDelivered: "Audit only",
+		ShowInBell:        false,
+		ReadAt:            &now,
+		CreatedAt:         now,
+	}
+	if err := database.DB.Select("*").Create(&ev).Error; err != nil {
+		log.Printf("notifications: failed persisting activity event %q for user %s: %v", ev.Title, in.UserID, err)
+	}
+}
+
 // dispatchUserNotification persists an in-app NotificationEvent and dispatches
 // email/SMS alerts exclusively to verified contacts opted in via NotificationPreference.
 func dispatchUserNotification(in NotificationDispatchInput) {
@@ -189,6 +221,9 @@ func dispatchUserNotification(in NotificationDispatchInput) {
 	cat, prefCat := resolveEventCategoryAndPref(in.Category, in.PrefCategory)
 	priority := resolveNotificationPriority(in.Priority)
 	emails, phones := resolveNotificationRecipients(in.UserID, prefCat)
+	if !in.AllowSMS {
+		phones = nil
+	}
 
 	channels := make([]string, 0, 3)
 	if len(emails) > 0 {
@@ -197,7 +232,12 @@ func dispatchUserNotification(in NotificationDispatchInput) {
 	if len(phones) > 0 {
 		channels = append(channels, "SMS")
 	}
-	channels = append(channels, "Bell")
+	if !in.HideFromBell {
+		channels = append(channels, "Bell")
+	}
+	if len(channels) == 0 {
+		channels = append(channels, "Audit only")
+	}
 
 	ev := models.NotificationEvent{
 		ID:                "evt-" + uuid.New().String(),
@@ -209,9 +249,10 @@ func dispatchUserNotification(in NotificationDispatchInput) {
 		ActionLabel:       strings.TrimSpace(in.ActionLabel),
 		ActionHref:        strings.TrimSpace(in.ActionHref),
 		ChannelsDelivered: strings.Join(channels, " • "),
+		ShowInBell:        !in.HideFromBell,
 		CreatedAt:         time.Now().UTC(),
 	}
-	if err := database.DB.Create(&ev).Error; err != nil {
+	if err := database.DB.Select("*").Create(&ev).Error; err != nil {
 		log.Printf("notifications: failed persisting event %q for user %s: %v", ev.Title, in.UserID, err)
 	}
 
@@ -230,7 +271,11 @@ func dispatchUserNotification(in NotificationDispatchInput) {
 			smsText += " — " + ev.Summary
 		}
 	}
-	actionURL := buildActionURL(in.ActionHref)
+	emailHref := strings.TrimSpace(in.EmailActionHref)
+	if emailHref == "" {
+		emailHref = in.ActionHref
+	}
+	actionURL := buildActionURL(emailHref)
 	hooks := activeNotifyHooks
 
 	deliver := func() {

@@ -98,6 +98,7 @@ type Claims struct {
 	Phone      string
 	AuthMethod string
 	Provider   string
+	SessionID  string
 }
 
 // IssueAccessToken signs a short-lived access token for the given user.
@@ -112,6 +113,12 @@ func IssueAccessToken(userID, email, authMethod string, provider ...string) (str
 // IssueAccessTokenForIdentity signs a short-lived access token carrying both
 // optional email and optional primary phone claims for the given user.
 func IssueAccessTokenForIdentity(userID, email, phone, authMethod, provider string) (string, error) {
+	return IssueAccessTokenForSession(userID, email, phone, authMethod, provider, "")
+}
+
+// IssueAccessTokenForSession signs a short-lived access token bound to a
+// revocable RefreshToken session ID (`sid`).
+func IssueAccessTokenForSession(userID, email, phone, authMethod, provider, sessionID string) (string, error) {
 	prov := provider
 	if prov == "" {
 		prov = "manual"
@@ -144,6 +151,11 @@ func IssueAccessTokenForIdentity(userID, email, phone, authMethod, provider stri
 	if err := tok.Set("provider", prov); err != nil {
 		return "", err
 	}
+	if sessionID != "" {
+		if err := tok.Set("sid", sessionID); err != nil {
+			return "", err
+		}
+	}
 	if err := tok.Set("typ", "access"); err != nil {
 		return "", err
 	}
@@ -169,15 +181,16 @@ func ParseAccessToken(tokenString string) (*Claims, error) {
 	if sub == "" {
 		return nil, errors.New("auth: token missing subject")
 	}
-	var email, phone, authMethod, prov string
+	var email, phone, authMethod, prov, sid string
 	_ = token.Get("email", &email)
 	_ = token.Get("phone", &phone)
 	_ = token.Get("auth_method", &authMethod)
 	_ = token.Get("provider", &prov)
+	_ = token.Get("sid", &sid)
 	if prov == "" {
 		prov = "manual"
 	}
-	return &Claims{UserID: sub, Email: email, Phone: phone, AuthMethod: authMethod, Provider: prov}, nil
+	return &Claims{UserID: sub, Email: email, Phone: phone, AuthMethod: authMethod, Provider: prov, SessionID: sid}, nil
 }
 
 // GenerateRefreshToken returns a fresh opaque refresh token and its stored
