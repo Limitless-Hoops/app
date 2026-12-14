@@ -908,7 +908,15 @@ func AddPlayer(c *fiber.Ctx) error {
 		})
 	}
 
-	notifyNewEmergencyContacts(hh.OwnerID, strings.TrimSpace(player.FirstName+" "+player.LastName), newlyAddedEmergency)
+	playerName := strings.TrimSpace(player.FirstName + " " + player.LastName)
+	notifyNewEmergencyContacts(hh.OwnerID, playerName, newlyAddedEmergency)
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:   hh.OwnerID,
+		Category: "account",
+		Priority: "low",
+		Title:    "Dependent added: " + playerName,
+		Summary:  playerName + " was added to your household.",
+	})
 
 	return c.Status(fiber.StatusCreated).JSON(player)
 }
@@ -1070,7 +1078,15 @@ func UpdatePlayer(c *fiber.Ctx) error {
 		Preload("Contacts").
 		Preload("EmergencyContacts", func(db *gorm.DB) *gorm.DB { return db.Order("priority ASC") }).
 		First(&updated, "id = ?", playerID)
-	notifyNewEmergencyContacts(hh.OwnerID, strings.TrimSpace(updated.FirstName+" "+updated.LastName), newlyAddedEmergency)
+	playerName := strings.TrimSpace(updated.FirstName + " " + updated.LastName)
+	notifyNewEmergencyContacts(hh.OwnerID, playerName, newlyAddedEmergency)
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:   hh.OwnerID,
+		Category: "account",
+		Priority: "low",
+		Title:    "Dependent updated: " + playerName,
+		Summary:  "Updated profile details for " + playerName + ".",
+	})
 	return c.JSON(updated)
 }
 
@@ -1105,6 +1121,15 @@ func RemovePlayer(c *fiber.Ctx) error {
 	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to remove player"})
+	}
+	if ownerID, ok := c.Locals("user_id").(string); ok && ownerID != "" {
+		recordAccountActivityEvent(NotificationDispatchInput{
+			UserID:   ownerID,
+			Category: "account",
+			Priority: "low",
+			Title:    "Dependent removed",
+			Summary:  "A dependent profile was removed from your household.",
+		})
 	}
 	return c.JSON(fiber.Map{"message": "Player removed"})
 }
@@ -1214,6 +1239,13 @@ func UpdateMyPersonalInfo(c *fiber.Ctx) error {
 		if err := database.DB.Model(&models.User{}).Where("id = ?", sub).Updates(updates).Error; err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update profile"})
 		}
+		recordAccountActivityEvent(NotificationDispatchInput{
+			UserID:   sub,
+			Category: "account",
+			Priority: "low",
+			Title:    "Personal information updated",
+			Summary:  "Updated your account profile information.",
+		})
 	}
 
 	return c.JSON(fiber.Map{"message": "Profile updated"})
@@ -1586,15 +1618,14 @@ func AddHouseholdContact(c *fiber.Ctx) error {
 	}
 
 	contactName := strings.TrimSpace(contact.FirstName + " " + contact.LastName)
-	dispatchUserNotification(NotificationDispatchInput{
-		UserID:       ownerID,
-		Category:     "account",
-		PrefCategory: "security",
-		Priority:     "low",
-		Title:        "Household contact added: " + contactName,
-		Summary:      contactName + " was added as an adult contact on your household account.",
-		ActionLabel:  "View Household & Contacts",
-		ActionHref:   "/account?tab=household",
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:      ownerID,
+		Category:    "account",
+		Priority:    "low",
+		Title:       "Household contact added: " + contactName,
+		Summary:     contactName + " was added as an adult contact on your household account.",
+		ActionLabel: "View Household & Contacts",
+		ActionHref:  "/account?tab=household",
 	})
 	if contact.AllowRecovery {
 		notifyHouseholdContactDesignation(ownerID, contact, "Account Recovery Contact")
@@ -1700,8 +1731,8 @@ func UpdateHouseholdContact(c *fiber.Ctx) error {
 	for _, l := range links {
 		updated.PlayerIDs = append(updated.PlayerIDs, l.PlayerID)
 	}
+	contactName := strings.TrimSpace(updated.FirstName + " " + updated.LastName)
 	if !existing.AllowRecovery && updated.AllowRecovery {
-		contactName := strings.TrimSpace(updated.FirstName + " " + updated.LastName)
 		dispatchUserNotification(NotificationDispatchInput{
 			UserID:       ownerID,
 			Category:     "account",
@@ -1713,6 +1744,14 @@ func UpdateHouseholdContact(c *fiber.Ctx) error {
 			ActionHref:   "/account?tab=household",
 		})
 		notifyHouseholdContactDesignation(ownerID, updated, "Account Recovery Contact")
+	} else {
+		recordAccountActivityEvent(NotificationDispatchInput{
+			UserID:   ownerID,
+			Category: "account",
+			Priority: "low",
+			Title:    "Household contact updated: " + contactName,
+			Summary:  "Updated details for household contact " + contactName + ".",
+		})
 	}
 	return c.JSON(updated)
 }
@@ -1778,6 +1817,15 @@ func RemoveHouseholdContact(c *fiber.Ctx) error {
 	})
 	if err != nil {
 		return respondFiberError(c, err)
+	}
+	if ownerID, ok := c.Locals("user_id").(string); ok && ownerID != "" {
+		recordAccountActivityEvent(NotificationDispatchInput{
+			UserID:   ownerID,
+			Category: "account",
+			Priority: "low",
+			Title:    "Household contact removed",
+			Summary:  "Removed an adult contact from your household.",
+		})
 	}
 	return c.JSON(fiber.Map{"message": "Contact removed"})
 }
@@ -1965,6 +2013,13 @@ func UpdatePlayerEmergencyContacts(c *fiber.Ctx) error {
 		playerName = strings.TrimSpace(pl.FirstName + " " + pl.LastName)
 	}
 	notifyNewEmergencyContacts(hh.OwnerID, playerName, newlyAddedEmergency)
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:   hh.OwnerID,
+		Category: "account",
+		Priority: "low",
+		Title:    "Emergency contacts updated",
+		Summary:  "Updated emergency contacts" + func() string { if playerName != "" { return " for " + playerName }; return "" }() + ".",
+	})
 
 	var saved []models.PlayerEmergencyContact
 	_ = database.DB.Where("player_id = ?", playerID).Order("priority ASC").Find(&saved)

@@ -288,7 +288,7 @@ func buildNotificationFeedForUser(userID string, includeDismissed bool) ([]Notif
 	}
 
 	var events []models.NotificationEvent
-	database.DB.Where("user_id = ?", userID).Order("created_at DESC").Limit(50).Find(&events)
+	database.DB.Where("user_id = ? AND show_in_bell = ?", userID, true).Order("created_at DESC").Limit(50).Find(&events)
 
 	visibleHighRecs := make([]NotificationCenterItem, 0, len(recItems))
 	visibleOtherRecs := make([]NotificationCenterItem, 0, len(recItems))

@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
@@ -98,8 +99,15 @@ func main() {
 	api.Put("/players/:id/contacts/:contactId", handlers.UpdatePlayerContact)
 	api.Delete("/players/:id/contacts/:contactId", handlers.RemovePlayerContact)
 
-	// Contact management — emails
+	// Contact management — personal info & account lifecycle
 	api.Put("/users/me", handlers.UpdateMyPersonalInfo)
+	api.Post("/users/me/disable", handlers.DisableMyAccount)
+	api.Post("/users/me/reactivate", handlers.ReactivateMyAccount)
+	api.Post("/users/me/delete", handlers.ScheduleMyAccountDeletion)
+	api.Post("/users/me/delete/cancel", handlers.CancelMyAccountDeletion)
+	api.Get("/users/me/sessions", handlers.GetMySessions)
+	api.Post("/users/me/sessions/revoke-others", handlers.RevokeOtherSessions)
+	api.Delete("/users/me/sessions/:id", handlers.RevokeSession)
 	api.Get("/users/me/emails", handlers.GetMyEmails)
 	api.Post("/users/me/emails", handlers.AddEmail)
 	api.Delete("/users/me/emails/:id", handlers.DeleteEmail)
@@ -148,6 +156,8 @@ func main() {
 
 	// Stripe Checkout
 	api.Post("/checkout", handlers.CreateCheckoutSession)
+
+	handlers.StartAccountDeletionSweeper(time.Hour)
 
 	port := os.Getenv("PORT")
 	if port == "" {

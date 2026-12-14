@@ -27,6 +27,7 @@ type NotificationEvent struct {
 	ActionLabel       string     `gorm:"type:varchar(128);default:''" json:"action_label,omitempty"`
 	ActionHref        string     `gorm:"type:varchar(255);default:''" json:"action_href,omitempty"`
 	ChannelsDelivered string     `gorm:"type:varchar(128);not null;default:''" json:"channels_delivered"`
+	ShowInBell        bool       `gorm:"not null" json:"show_in_bell"`
 	ReadAt            *time.Time `json:"read_at,omitempty"`
 	DismissedAt       *time.Time `json:"dismissed_at,omitempty"`
 	CreatedAt         time.Time  `gorm:"index:idx_notif_events_user_created,priority:2,sort:desc;not null" json:"created_at"`

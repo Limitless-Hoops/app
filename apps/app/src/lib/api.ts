@@ -78,6 +78,9 @@ export interface AuthUser {
   dob?: string;
   gender?: GenderOption | "";
   referral_code?: string;
+  account_status?: "active" | "disabled" | "pending_deletion";
+  disabled_at?: string | null;
+  deletion_scheduled_for?: string | null;
   emails?: AuthUserContact[];
   phones?: AuthUserContact[];
   connections?: ConnectedAccount[];
@@ -119,6 +122,9 @@ export interface RawUser {
   dob?: string;
   gender?: GenderOption | "";
   referral_code?: string;
+  account_status?: "active" | "disabled" | "pending_deletion";
+  disabled_at?: string | null;
+  deletion_scheduled_for?: string | null;
   emails?: AuthUserContact[];
   phones?: AuthUserContact[];
 }
@@ -809,6 +815,99 @@ export async function fetchNotificationEvents(): Promise<NotificationEventRecord
   const res = await apiFetch("/api/users/me/notifications/events");
   if (!res.ok) return [];
   return res.json();
+}
+
+// ── Account Lifecycle (Disable / Deletion Cooldown) ──────────────────────────
+
+export interface AccountLifecycleResponse {
+  ok: boolean;
+  account_status?: "active" | "disabled" | "pending_deletion";
+  disabled_at?: string;
+  deletion_requested_at?: string;
+  deletion_scheduled_for?: string;
+  cooldown_days?: number;
+  error?: string;
+}
+
+async function postLifecycleAction(path: string, body?: unknown): Promise<AccountLifecycleResponse> {
+  const res = await apiFetch(path, {
+    method: "POST",
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { ok: false, error: data.error || "Request failed" };
+  }
+  return { ok: true, ...data };
+}
+
+export function disableMyAccount(confirmation: string): Promise<AccountLifecycleResponse> {
+  return postLifecycleAction("/api/users/me/disable", { confirmation });
+}
+
+export function reactivateMyAccount(): Promise<AccountLifecycleResponse> {
+  return postLifecycleAction("/api/users/me/reactivate");
+}
+
+export function scheduleAccountDeletion(confirmation: string): Promise<AccountLifecycleResponse> {
+  return postLifecycleAction("/api/users/me/delete", { confirmation });
+}
+
+export function cancelAccountDeletion(): Promise<AccountLifecycleResponse> {
+  return postLifecycleAction("/api/users/me/delete/cancel");
+}
+
+// ── Sessions & Login Activity ────────────────────────────────────────────────
+
+export interface SessionActivityItem {
+  id: string;
+  auth_method: string;
+  provider: string;
+  session_email?: string;
+  session_phone?: string;
+  ip_address?: string;
+  device_label?: string;
+  location?: string;
+  status: "active" | "revoked" | "expired";
+  is_current: boolean;
+  last_used_at?: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface MySessionsResponse {
+  current_session: {
+    auth_method: string;
+    provider: string;
+    session_email?: string;
+    session_phone?: string;
+  };
+  sessions: SessionActivityItem[];
+}
+
+export async function fetchMySessions(): Promise<MySessionsResponse> {
+  const res = await apiFetch("/api/users/me/sessions");
+  if (!res.ok) {
+    return {
+      current_session: { auth_method: "", provider: "" },
+      sessions: [],
+    };
+  }
+  return res.json();
+}
+
+export async function revokeSession(id: string): Promise<boolean> {
+  const res = await apiFetch(`/api/users/me/sessions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  return res.ok;
+}
+
+export async function revokeOtherSessions(): Promise<boolean> {
+  const res = await apiFetch("/api/users/me/sessions/revoke-others", {
+    method: "POST",
+  });
+  return res.ok;
 }
 
 export interface NotificationCenterResponse {

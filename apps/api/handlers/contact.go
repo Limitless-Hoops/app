@@ -116,6 +116,14 @@ func AddEmail(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send email. Check API logs or SMTP configuration."})
 	}
 
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:   userID,
+		Category: "account",
+		Priority: "low",
+		Title:    "Email address added",
+		Summary:  fmt.Sprintf("Added email address %s (pending verification).", newEmail.Email),
+	})
+
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 		"message": "Email added. Verification required before it can be used for login.",
 		"email":   newEmail,
@@ -151,6 +159,14 @@ func DeleteEmail(c *fiber.Ctx) error {
 	if err := database.DB.Delete(&target).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to delete email"})
 	}
+
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:   userID,
+		Category: "account",
+		Priority: "low",
+		Title:    "Email address removed",
+		Summary:  fmt.Sprintf("Removed secondary email address %s.", target.Email),
+	})
 
 	return c.JSON(fiber.Map{"message": "Email deleted"})
 }
@@ -210,6 +226,7 @@ func SetPrimaryEmail(c *fiber.Ctx) error {
 		Summary:     fmt.Sprintf("Your primary login email was changed to %s.", target.Email),
 		ActionLabel: "Review Login & Security",
 		ActionHref:  "/account?tab=security&focus=emails",
+		AllowSMS:    true,
 	})
 
 	return c.JSON(fiber.Map{"message": "Primary email updated"})
@@ -313,6 +330,14 @@ func AddPhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send SMS."})
 	}
 
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:   userID,
+		Category: "account",
+		Priority: "low",
+		Title:    "Phone number added",
+		Summary:  fmt.Sprintf("Added phone number %s (pending verification).", newPhone.Phone),
+	})
+
 	resp := fiber.Map{
 		"message": "Phone added. Verification required.",
 		"phone":   newPhone,
@@ -365,6 +390,14 @@ func DeletePhone(c *fiber.Ctx) error {
 	if err := database.DB.Delete(&target).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to delete phone"})
 	}
+
+	recordAccountActivityEvent(NotificationDispatchInput{
+		UserID:   userID,
+		Category: "account",
+		Priority: "low",
+		Title:    "Phone number removed",
+		Summary:  fmt.Sprintf("Removed secondary phone number %s.", target.Phone),
+	})
 
 	return c.JSON(fiber.Map{"message": "Phone deleted"})
 }
@@ -424,6 +457,7 @@ func SetPrimaryPhone(c *fiber.Ctx) error {
 		Summary:     fmt.Sprintf("Your primary phone number was changed to %s.", target.Phone),
 		ActionLabel: "Review Login & Security",
 		ActionHref:  "/account?tab=security&focus=phones",
+		AllowSMS:    true,
 	})
 
 	return c.JSON(fiber.Map{"message": "Primary phone updated"})

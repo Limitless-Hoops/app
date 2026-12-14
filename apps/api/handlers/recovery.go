@@ -223,7 +223,6 @@ func resolveBackupTargetForUser(user models.User, channelType, channelID string)
 }
 
 func finalizeRecoverySession(c *fiber.Ctx, user models.User, recoveryMethod, alertDetail string) error {
-	now := time.Now()
 	_ = database.DB.Model(&models.RefreshToken{}).
 		Where("user_id = ? AND revoked = ?", user.ID, false).
 		UpdateColumn("revoked", true).Error
@@ -235,31 +234,16 @@ func finalizeRecoverySession(c *fiber.Ctx, user models.User, recoveryMethod, ale
 		Title:       "Account recovery completed",
 		Summary:     alertDetail,
 		Detail:      alertDetail,
-		ActionLabel: "Review Login & Security",
-		ActionHref:  "/account?tab=security",
+		ActionLabel: "View Active Sessions",
+		ActionHref:  "/account?tab=activity&focus=sessions",
+		AllowSMS:    true,
 	})
 
 	sessionEmail := primaryEmailForUser(user.ID)
 	sessionPhone := primaryPhoneForUser(user.ID)
-	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, sessionEmail, sessionPhone, "recovery", recoveryMethod)
+	accessToken, rawRefresh, _, err := createPersistedSession(c, user.ID, sessionEmail, sessionPhone, "recovery", recoveryMethod)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not issue recovery session"})
-	}
-
-	rawRefresh, refreshHash := auth.GenerateRefreshToken()
-	rt := models.RefreshToken{
-		ID:           uuid.New().String(),
-		UserID:       user.ID,
-		TokenHash:    refreshHash,
-		AuthMethod:   "recovery",
-		Provider:     recoveryMethod,
-		SessionEmail: sessionEmail,
-		SessionPhone: sessionPhone,
-		ExpiresAt:    now.Add(auth.RefreshTokenTTL()),
-		CreatedAt:    now,
-	}
-	if err := database.DB.Create(&rt).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not persist recovery session"})
 	}
 
 	return c.JSON(fiber.Map{
@@ -752,25 +736,9 @@ func CompleteAccountRecovery(c *fiber.Ctx) error {
 
 	sessionEmail := primaryEmailForUser(user.ID)
 	sessionPhone := primaryPhoneForUser(user.ID)
-	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, sessionEmail, sessionPhone, "email", "manual")
+	accessToken, rawRefresh, _, err := createPersistedSession(c, user.ID, sessionEmail, sessionPhone, "email", "manual")
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not refresh session"})
-	}
-
-	rawRefresh, refreshHash := auth.GenerateRefreshToken()
-	rt := models.RefreshToken{
-		ID:           uuid.New().String(),
-		UserID:       user.ID,
-		TokenHash:    refreshHash,
-		AuthMethod:   "email",
-		Provider:     "manual",
-		SessionEmail: sessionEmail,
-		SessionPhone: sessionPhone,
-		ExpiresAt:    time.Now().Add(auth.RefreshTokenTTL()),
-		CreatedAt:    time.Now(),
-	}
-	if err := database.DB.Create(&rt).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not persist refreshed session"})
 	}
 
 	return c.JSON(fiber.Map{

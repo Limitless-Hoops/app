@@ -5,17 +5,21 @@ import (
 )
 
 type User struct {
-	ID               string      `gorm:"primaryKey;type:varchar(255)" json:"id"`
-	FirstName        string      `gorm:"type:varchar(255)" json:"first_name"`
-	LastName         string      `gorm:"type:varchar(255)" json:"last_name"`
-	DOB              string      `gorm:"type:varchar(32)" json:"dob"`
-	Gender           string      `gorm:"type:varchar(16);default:''" json:"gender"`
-	StripeCustomerID string      `gorm:"type:varchar(64);index" json:"stripe_customer_id,omitempty"`
-	ReferralCode     string      `gorm:"type:varchar(64)" json:"referral_code,omitempty"`
-	CreatedAt        time.Time   `json:"created_at"`
-	UpdatedAt        time.Time   `json:"updated_at"`
-	Emails           []UserEmail `gorm:"foreignKey:UserID" json:"emails,omitempty"`
-	Phones           []UserPhone `gorm:"foreignKey:UserID" json:"phones,omitempty"`
+	ID                   string      `gorm:"primaryKey;type:varchar(255)" json:"id"`
+	FirstName            string      `gorm:"type:varchar(255)" json:"first_name"`
+	LastName             string      `gorm:"type:varchar(255)" json:"last_name"`
+	DOB                  string      `gorm:"type:varchar(32)" json:"dob"`
+	Gender               string      `gorm:"type:varchar(16);default:''" json:"gender"`
+	StripeCustomerID     string      `gorm:"type:varchar(64);index" json:"stripe_customer_id,omitempty"`
+	ReferralCode         string      `gorm:"type:varchar(64)" json:"referral_code,omitempty"`
+	AccountStatus        string      `gorm:"type:varchar(32);not null;default:'active'" json:"account_status"`
+	DisabledAt           *time.Time  `json:"disabled_at,omitempty"`
+	DeletionRequestedAt  *time.Time  `json:"deletion_requested_at,omitempty"`
+	DeletionScheduledFor *time.Time  `gorm:"index" json:"deletion_scheduled_for,omitempty"`
+	CreatedAt            time.Time   `json:"created_at"`
+	UpdatedAt            time.Time   `json:"updated_at"`
+	Emails               []UserEmail `gorm:"foreignKey:UserID" json:"emails,omitempty"`
+	Phones               []UserPhone `gorm:"foreignKey:UserID" json:"phones,omitempty"`
 }
 
 type UserEmail struct {

@@ -15,14 +15,16 @@
   "Apple": ["icloud", "sign in with apple", "oauth"],
   "X": ["twitter", "oauth", "social sign in"],
   "Emergency Recovery Codes": ["recovery codes", "backup codes", "2fa", "two factor", "lost access", "lockout", "printable codes"],
+  "Active Sessions & Devices": ["active sessions", "login history", "login logs", "devices", "ip address", "location", "sign out other sessions", "current session"],
   "Household Contacts": ["adults", "guardians", "parents", "spouse", "emergency contacts", "recovery contact", "allow recovery"],
   "Notification Contacts": ["household contacts", "adults", "guardians", "parents", "spouse", "recovery contact", "allow recovery", "phone verification"],
   "Dependents": ["kids", "children", "players", "athletes", "youth", "graduation year", "emergency contact"],
   "My Notification Preferences": ["alerts", "email preferences", "sms preferences", "billing alerts", "event alerts", "announcements", "security alerts"],
-  "Recent Notification Activity": ["activity log", "notification history", "alerts", "security log", "billing alerts", "delivery channels"],
+  "Account Activity Log": ["activity log", "your activity", "audit trail", "sign ins", "sign outs", "security log", "billing alerts"],
   "Notification Contacts": ["household alerts", "guardian notifications"],
   "Subscription & Billing": ["plan", "membership", "stripe", "credit card", "payment method", "invoices", "receipts", "cancel subscription", "upgrade"],
   "Current Plan": ["subscription", "tier", "pricing", "status"],
-  "Danger Zone": ["delete account", "close account", "permanent deletion", "erase data"],
-  "Delete Account": ["remove account", "close account", "deactivate", "erase account"]
+  "Danger Zone": ["disable account", "delete account", "close account", "permanent deletion", "erase data", "cooldown"],
+  "Disable Account": ["pause account", "deactivate", "temporarily disable", "reactivate"],
+  "Delete Account": ["remove account", "close account", "erase account", "void membership", "cooldown"]
 }

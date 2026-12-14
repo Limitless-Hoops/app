@@ -784,28 +784,18 @@ func ExchangeOAuthCode(c *fiber.Ctx) error {
 }
 
 func issueOAuthSessionResponse(c *fiber.Ctx, user models.User, provider string, isNewUser bool) error {
+	if enforceExpiredDeletion(user) {
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{
+			"error": "This account completed its scheduled deletion and any prior memberships were permanently voided. Sign up again to create a new account.",
+		})
+	}
 	email := primaryEmailForUser(user.ID)
 	phone := primaryPhoneForUser(user.ID)
-	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, email, phone, provider, provider)
+	accessToken, rawRefresh, meta, err := createPersistedSession(c, user.ID, email, phone, provider, provider)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not issue session"})
 	}
-
-	rawRefresh, refreshHash := auth.GenerateRefreshToken()
-	rt := models.RefreshToken{
-		ID:           uuid.New().String(),
-		UserID:       user.ID,
-		TokenHash:    refreshHash,
-		AuthMethod:   provider,
-		Provider:     provider,
-		SessionEmail: email,
-		SessionPhone: phone,
-		ExpiresAt:    time.Now().Add(auth.RefreshTokenTTL()),
-		CreatedAt:    time.Now(),
-	}
-	if err := database.DB.Create(&rt).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not issue session"})
-	}
+	recordSignInActivity(user.ID, provider, provider, meta)
 
 	return c.JSON(fiber.Map{
 		"access_token":  accessToken,

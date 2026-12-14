@@ -121,6 +121,9 @@ func ApplySchemaConstraintsAndBackfill(db *gorm.DB) {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code_unique ON users (LOWER(referral_code)) WHERE referral_code != ''`,
 		`ALTER TABLE users DROP CONSTRAINT IF EXISTS chk_users_gender`,
 		`ALTER TABLE users ADD CONSTRAINT chk_users_gender CHECK (gender IN ('male', 'female', ''))`,
+		`UPDATE users SET account_status = 'active' WHERE account_status IS NULL OR account_status = ''`,
+		`ALTER TABLE users DROP CONSTRAINT IF EXISTS chk_users_account_status`,
+		`ALTER TABLE users ADD CONSTRAINT chk_users_account_status CHECK (account_status IN ('active', 'disabled', 'pending_deletion'))`,
 		`ALTER TABLE players DROP CONSTRAINT IF EXISTS chk_players_gender`,
 		`ALTER TABLE players ADD CONSTRAINT chk_players_gender CHECK (gender IN ('male', 'female', ''))`,
 		`ALTER TABLE player_contacts DROP CONSTRAINT IF EXISTS chk_player_contacts_gender`,
@@ -292,7 +295,9 @@ func ApplySchemaConstraintsAndBackfill(db *gorm.DB) {
 		`ALTER TABLE notification_events ADD CONSTRAINT chk_notif_events_category CHECK (category IN ('security', 'billing', 'account'))`,
 		`ALTER TABLE notification_events DROP CONSTRAINT IF EXISTS chk_notif_events_priority`,
 		`ALTER TABLE notification_events ADD CONSTRAINT chk_notif_events_priority CHECK (priority IN ('high', 'medium', 'low'))`,
+		`UPDATE notification_events SET show_in_bell = false WHERE channels_delivered IN ('Activity Log', 'Audit only')`,
 		`CREATE INDEX IF NOT EXISTS idx_notif_events_user_active_created ON notification_events (user_id, created_at DESC) WHERE dismissed_at IS NULL`,
+		`CREATE INDEX IF NOT EXISTS idx_notif_events_user_bell_created ON notification_events (user_id, created_at DESC) WHERE dismissed_at IS NULL AND show_in_bell = true`,
 	}
 	for _, stmt := range ddlStmts {
 		if err := db.Exec(stmt).Error; err != nil {

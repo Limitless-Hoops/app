@@ -2,6 +2,11 @@ import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { LoadingScreen } from "@lh/ui";
 import { useAuth } from "../contexts/auth-context";
+import { AccountLifecycleGate } from "../components/AccountLifecycleGate";
+
+function isInactiveAccount(status?: string) {
+  return status === "disabled" || status === "pending_deletion";
+}
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { session, household, loading } = useAuth();
@@ -10,6 +15,10 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (!session) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (isInactiveAccount(session.user.account_status)) {
+    return <AccountLifecycleGate />;
   }
 
   if (!household) {
@@ -42,6 +51,10 @@ export function OnboardingRoute({ children }: { children: ReactNode }) {
 
   if (!session) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (isInactiveAccount(session.user.account_status)) {
+    return <AccountLifecycleGate />;
   }
 
   if (household) {
