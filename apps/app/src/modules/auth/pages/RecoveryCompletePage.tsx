@@ -12,7 +12,7 @@ import {
   PageShell,
 } from "@lh/ui";
 import {
-  API_BASE,
+  apiFetch,
   completeAccountRecovery,
   fetchMyConnections,
   saveTokens,
@@ -45,7 +45,6 @@ export default function RecoveryCompletePage() {
   if (!session) return <Navigate to="/login" replace />;
 
   const emails = session.user.emails || [];
-  const authHeader = { Authorization: `Bearer ${session.access_token}` };
 
   const handleAddOrReplaceEmail = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,9 +59,8 @@ export default function RecoveryCompletePage() {
       // If user already has 2 emails and selected one to replace, update it in place; otherwise add.
       if (emails.length >= 2) {
         const targetId = replaceEmailId || emails.find((em) => em.is_primary)?.id || emails[0].id;
-        const res = await fetch(`${API_BASE}/api/users/me/emails/${targetId}`, {
+        const res = await apiFetch(`/api/users/me/emails/${targetId}`, {
           method: "PUT",
-          headers: { ...authHeader, "Content-Type": "application/json" },
           body: JSON.stringify({ value: trimmed }),
         });
         const data = await res.json().catch(() => ({}));
@@ -71,9 +69,8 @@ export default function RecoveryCompletePage() {
         }
         setPendingVerifyEmail({ id: targetId, email: trimmed });
       } else {
-        const res = await fetch(`${API_BASE}/api/users/me/emails`, {
+        const res = await apiFetch("/api/users/me/emails", {
           method: "POST",
-          headers: { ...authHeader, "Content-Type": "application/json" },
           body: JSON.stringify({ email: trimmed }),
         });
         const data = await res.json().catch(() => ({}));
@@ -96,9 +93,8 @@ export default function RecoveryCompletePage() {
     setError("");
     setBusy(true);
     try {
-      const res = await fetch(`${API_BASE}/api/users/me/emails/${pendingVerifyEmail.id}/verify`, {
+      const res = await apiFetch(`/api/users/me/emails/${pendingVerifyEmail.id}/verify`, {
         method: "POST",
-        headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify({ code: verifyCode.trim() }),
       });
       const data = await res.json().catch(() => ({}));

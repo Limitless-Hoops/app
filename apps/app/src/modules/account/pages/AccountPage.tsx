@@ -21,7 +21,6 @@ import {
 import { formatPhone, GENDER_OPTIONS, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/ui/utils";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  API_BASE,
   apiFetch,
   dismissOAuthLinkResult,
   fetchAuthConfig,
@@ -135,7 +134,7 @@ interface NotificationPreference {
 // ─── Tabs ─────────────────────────────────────────────────────────────────────
 
 function PersonalInfoTab({ household }: { household: Household | null }) {
-  const { session, refreshHousehold } = useAuth();
+  const { refreshHousehold } = useAuth();
   const primaryUser = household?.owner;
 
   const [firstName, setFirstName] = useState(primaryUser?.first_name || "");
@@ -163,18 +162,14 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
     setSaveSuccess(false);
 
     try {
-      const res = await fetch(`${API_BASE}/api/users/me`, {
+      const res = await apiFetch("/api/users/me", {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${session?.access_token}`
-        },
         body: JSON.stringify({
           first_name: firstName,
           last_name: lastName,
           dob: dob,
           gender,
-        })
+        }),
       });
 
       if (!res.ok) {
@@ -316,10 +311,6 @@ function SecurityTab({
     devCode?: string;
   } | null>(null);
 
-  const authHeader: Record<string, string> = session?.access_token
-    ? { Authorization: `Bearer ${session.access_token}` }
-    : {};
-
   // ── Fetch contacts & connected accounts ──
   const fetchContacts = useCallback(async () => {
     if (!session?.access_token) return;
@@ -376,9 +367,8 @@ function SecurityTab({
   // ── Email actions ──
   const handleSetPrimaryEmail = async (id: string) => {
     setContactActionError("");
-    const res = await fetch(`${API_BASE}/api/users/me/emails/${id}/set-primary`, {
+    const res = await apiFetch(`/api/users/me/emails/${id}/set-primary`, {
       method: "PUT",
-      headers: authHeader,
     });
     if (res.ok) {
       setEmails((prev) => prev.map((e) => ({ ...e, is_primary: e.id === id })));
@@ -398,9 +388,8 @@ function SecurityTab({
       return;
     }
     try {
-      const res = await fetch(`${API_BASE}/api/users/me/emails/${id}`, {
+      const res = await apiFetch(`/api/users/me/emails/${id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json", ...authHeader },
         body: JSON.stringify({ value: trimmed }),
       });
       const data = await res.json().catch(() => ({}));
@@ -437,9 +426,8 @@ function SecurityTab({
     }
     try {
       const normalized = normalizePhoneForAPI(trimmed);
-      const res = await fetch(`${API_BASE}/api/users/me/phones/${id}`, {
+      const res = await apiFetch(`/api/users/me/phones/${id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json", ...authHeader },
         body: JSON.stringify({ value: normalized }),
       });
       const data = await res.json().catch(() => ({}));
@@ -468,9 +456,8 @@ function SecurityTab({
   };
   const handleRemoveEmail = async (id: string) => {
     setContactActionError("");
-    const res = await fetch(`${API_BASE}/api/users/me/emails/${id}`, {
+    const res = await apiFetch(`/api/users/me/emails/${id}`, {
       method: "DELETE",
-      headers: authHeader,
     });
     if (res.ok) {
       setEmails((prev) => prev.filter((e) => e.id !== id));
@@ -485,9 +472,8 @@ function SecurityTab({
     setAddEmailLoading(true);
     setAddEmailError("");
     try {
-      const res = await fetch(`${API_BASE}/api/users/me/emails`, {
+      const res = await apiFetch("/api/users/me/emails", {
         method: "POST",
-        headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify({ email: newEmail }),
       });
       if (res.ok) {
@@ -515,9 +501,8 @@ function SecurityTab({
   // ── Phone actions ──
   const handleSetPrimaryPhone = async (id: string) => {
     setContactActionError("");
-    const res = await fetch(`${API_BASE}/api/users/me/phones/${id}/set-primary`, {
+    const res = await apiFetch(`/api/users/me/phones/${id}/set-primary`, {
       method: "PUT",
-      headers: authHeader,
     });
     if (res.ok) {
       setPhones((prev) => prev.map((p) => ({ ...p, is_primary: p.id === id })));
@@ -541,9 +526,8 @@ function SecurityTab({
 
   const handleRemovePhone = async (id: string) => {
     setContactActionError("");
-    const res = await fetch(`${API_BASE}/api/users/me/phones/${id}`, {
+    const res = await apiFetch(`/api/users/me/phones/${id}`, {
       method: "DELETE",
-      headers: authHeader,
     });
     if (res.ok) {
       setPhones((prev) => prev.filter((p) => p.id !== id));
@@ -558,9 +542,8 @@ function SecurityTab({
     setAddPhoneLoading(true);
     setAddPhoneError("");
     try {
-      const res = await fetch(`${API_BASE}/api/users/me/phones`, {
+      const res = await apiFetch("/api/users/me/phones", {
         method: "POST",
-        headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify({ phone: normalizePhoneForAPI(newPhone) }),
       });
       if (res.ok) {
@@ -1214,6 +1197,8 @@ function SecurityTab({
       <SecondaryContactModal
         isOpen={Boolean(pendingLinkResult)}
         linkResult={pendingLinkResult}
+        existingEmails={emails}
+        existingPhones={phones}
         onClose={() => setPendingLinkResult(null)}
         onSuccess={() => {
           fetchContacts();
@@ -1265,18 +1250,12 @@ function NotificationsTab() {
   const [notifLoading, setNotifLoading] = useState(false);
   const [prefError, setPrefError] = useState("");
 
-  const authHeader: Record<string, string> = session?.access_token
-    ? { Authorization: `Bearer ${session.access_token}` }
-    : {};
-
   useEffect(() => {
     const fetchPreferences = async () => {
       if (!session?.access_token) return;
       setNotifLoading(true);
       try {
-        const res = await fetch(`${API_BASE}/api/users/me/notifications`, {
-          headers: authHeader,
-        });
+        const res = await apiFetch("/api/users/me/notifications");
         if (res.ok) setPreferences(await res.json());
       } catch (err) {
         console.error("Failed to fetch notification preferences:", err);
@@ -1285,7 +1264,6 @@ function NotificationsTab() {
       }
     };
     fetchPreferences();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.access_token]);
 
   const handleToggle = async (pref: NotificationPreference) => {
@@ -1300,9 +1278,8 @@ function NotificationsTab() {
     );
 
     try {
-      const res = await fetch(`${API_BASE}/api/users/me/notifications/${pref.id}`, {
+      const res = await apiFetch(`/api/users/me/notifications/${pref.id}`, {
         method: "PUT",
-        headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: newEnabled }),
       });
       if (!res.ok) {
@@ -1839,9 +1816,8 @@ function BillingTab({ household }: { household: Household | null }) {
 
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/checkout`, {
+      const res = await apiFetch("/api/checkout", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           player_id: playerId,
           plan_type: planType,

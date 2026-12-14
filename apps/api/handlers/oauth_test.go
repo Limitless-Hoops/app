@@ -191,8 +191,8 @@ func TestOAuthPrimarySecondaryAndLockoutRules(t *testing.T) {
 		t.Fatalf("expected suggested email NOT to be auto-inserted, found %d rows", countBefore)
 	}
 
-	// Accept secondary contact explicitly -> inserts as is_primary=false, is_verified=true.
-	body, _ := json.Marshal(map[string]bool{"add_email": true})
+	// Accept secondary contact explicitly (replacing secA to respect the 2-email DB cap) -> inserts as is_primary=false, is_verified=true.
+	body, _ := json.Marshal(map[string]interface{}{"add_email": true, "replace_email_id": secA.ID})
 	reqAccept := httptest.NewRequest(http.MethodPost, "/api/users/me/connections/"+connFB.ID+"/accept-contact", bytes.NewReader(body))
 	reqAccept.Header.Set("Content-Type", "application/json")
 	reqAccept.Header.Set("X-Test-User", userA.ID)
@@ -815,4 +815,67 @@ func TestPendingOAuthConfirmationAndLink(t *testing.T) {
 		t.Fatalf("expected new user created, got %+v", createOut)
 	}
 	createdUserIDs = append(createdUserIDs, createOut.User.ID)
+}
+
+func TestDBEmailPhoneLimitAndAcceptConnectionContactReplace(t *testing.T) {
+	setupHandlerTestDB(t)
+	database.ApplySchemaConstraintsAndBackfill(database.DB)
+
+	now := time.Now()
+	uid := uuid.New().String()
+	user := models.User{ID: uid, FirstName: "Cap", LastName: "Test", CreatedAt: now, UpdatedAt: now}
+	if err := database.DB.Create(&user).Error; err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	defer cleanupTestUsers(uid)
+
+	e1 := models.UserEmail{ID: uuid.New().String(), UserID: uid, Email: "cap1-" + uid[:8] + "@example.com", IsPrimary: true, IsVerified: true, CreatedAt: now}
+	e2 := models.UserEmail{ID: uuid.New().String(), UserID: uid, Email: "cap2-" + uid[:8] + "@example.com", IsPrimary: false, IsVerified: true, CreatedAt: now}
+	if err := database.DB.Create(&e1).Error; err != nil {
+		t.Fatalf("create e1: %v", err)
+	}
+	if err := database.DB.Create(&e2).Error; err != nil {
+		t.Fatalf("create e2: %v", err)
+	}
+
+	// 1. Direct DB insert of a 3rd email must be rejected by Postgres trigger
+	e3 := models.UserEmail{ID: uuid.New().String(), UserID: uid, Email: "cap3-" + uid[:8] + "@example.com", IsPrimary: false, CreatedAt: now}
+	if err := database.DB.Create(&e3).Error; err == nil {
+		t.Fatal("expected DB trigger to block inserting a 3rd email for the same user")
+	}
+
+	// 2. AcceptConnectionContact without replace_email_id must return 400
+	conn := models.ConnectedAccount{
+		ID: uuid.New().String(), UserID: uid, Provider: "google", ProviderUserID: "g-cap-" + uid[:8],
+		Email: "cap-social-" + uid[:8] + "@example.com", EmailVerified: true, Status: "active",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	database.DB.Create(&conn)
+
+	app := fiber.New()
+	app.Post("/api/users/me/connections/:id/accept-contact", func(c *fiber.Ctx) error {
+		c.Locals("user_id", uid)
+		return AcceptConnectionContact(c)
+	})
+
+	badBody, _ := json.Marshal(map[string]interface{}{"add_email": true})
+	rBad := httptest.NewRequest(http.MethodPost, "/api/users/me/connections/"+conn.ID+"/accept-contact", bytes.NewReader(badBody))
+	rBad.Header.Set("Content-Type", "application/json")
+	if resp, _ := app.Test(rBad); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when at 2-email limit without replace_email_id, got %d", resp.StatusCode)
+	}
+
+	// 3. AcceptConnectionContact with replace_email_id=e2 succeeds and keeps count at 2
+	okBody, _ := json.Marshal(map[string]interface{}{"add_email": true, "replace_email_id": e2.ID})
+	rOk := httptest.NewRequest(http.MethodPost, "/api/users/me/connections/"+conn.ID+"/accept-contact", bytes.NewReader(okBody))
+	rOk.Header.Set("Content-Type", "application/json")
+	if resp, _ := app.Test(rOk); resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 replacing secondary email, got %d", resp.StatusCode)
+	}
+
+	var count int64
+	database.DB.Model(&models.UserEmail{}).Where("user_id = ?", uid).Count(&count)
+	if count != 2 {
+		t.Fatalf("expected exactly 2 emails after replacement, got %d", count)
+	}
 }

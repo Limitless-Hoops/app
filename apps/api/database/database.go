@@ -148,6 +148,145 @@ func ApplySchemaConstraintsAndBackfill(db *gorm.DB) {
 		`ALTER TABLE player_emergency_contacts ADD CONSTRAINT chk_player_emergency_contacts_priority CHECK (priority BETWEEN 1 AND 3)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_player_emergency_contacts_player_priority ON player_emergency_contacts (player_id, priority)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_player_emergency_contacts_player_contact ON player_emergency_contacts (player_id, contact_type, contact_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_emails_one_primary_per_user ON user_emails (user_id) WHERE is_primary = true`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_phones_one_primary_per_user ON user_phones (user_id) WHERE is_primary = true`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_households_owner_unique ON households (owner_id) WHERE owner_id <> ''`,
+		`ALTER TABLE user_emails DROP CONSTRAINT IF EXISTS chk_user_emails_nonempty`,
+		`ALTER TABLE user_emails ADD CONSTRAINT chk_user_emails_nonempty CHECK (LENGTH(TRIM(email)) > 0)`,
+		`ALTER TABLE user_phones DROP CONSTRAINT IF EXISTS chk_user_phones_nonempty`,
+		`ALTER TABLE user_phones ADD CONSTRAINT chk_user_phones_nonempty CHECK (LENGTH(TRIM(phone)) > 0)`,
+		`DELETE FROM notification_preferences np USING notification_preferences dup WHERE np.ctid < dup.ctid AND np.user_id = dup.user_id AND np.target_type = dup.target_type AND np.target_id = dup.target_id AND np.category = dup.category`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_prefs_unique ON notification_preferences (user_id, target_type, target_id, category)`,
+		`ALTER TABLE notification_preferences DROP CONSTRAINT IF EXISTS chk_notif_prefs_category`,
+		`ALTER TABLE notification_preferences ADD CONSTRAINT chk_notif_prefs_category CHECK (category IN ('billing', 'events', 'announcements', 'security'))`,
+		`ALTER TABLE notification_preferences DROP CONSTRAINT IF EXISTS chk_notif_prefs_target_type`,
+		`ALTER TABLE notification_preferences ADD CONSTRAINT chk_notif_prefs_target_type CHECK (target_type IN ('email', 'phone', 'contact_email', 'contact_phone'))`,
+		`ALTER TABLE recovery_requests DROP CONSTRAINT IF EXISTS chk_recovery_requests_status`,
+		`ALTER TABLE recovery_requests ADD CONSTRAINT chk_recovery_requests_status CHECK (status IN ('pending', 'approved', 'denied', 'completed'))`,
+		`ALTER TABLE o_auth_states DROP CONSTRAINT IF EXISTS chk_oauth_states_mode`,
+		`ALTER TABLE o_auth_states ADD CONSTRAINT chk_oauth_states_mode CHECK (mode IN ('login', 'link', 'upgrade'))`,
+		`ALTER TABLE o_auth_exchange_codes DROP CONSTRAINT IF EXISTS chk_oauth_exchange_codes_mode`,
+		`ALTER TABLE o_auth_exchange_codes ADD CONSTRAINT chk_oauth_exchange_codes_mode CHECK (mode IN ('login', 'link', 'upgrade'))`,
+		`ALTER TABLE connected_accounts DROP CONSTRAINT IF EXISTS chk_connected_accounts_status`,
+		`ALTER TABLE connected_accounts ADD CONSTRAINT chk_connected_accounts_status CHECK (status IN ('active', 'needs_reauth', 'revoked'))`,
+		`CREATE OR REPLACE FUNCTION enforce_user_email_limit() RETURNS trigger AS $$
+		DECLARE cnt integer;
+		BEGIN
+			PERFORM 1 FROM users WHERE id = NEW.user_id FOR UPDATE;
+			SELECT COUNT(*) INTO cnt FROM user_emails WHERE user_id = NEW.user_id;
+			IF cnt >= 2 THEN
+				RAISE EXCEPTION 'Maximum of 2 emails allowed per account' USING ERRCODE = 'check_violation';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql`,
+		`DROP TRIGGER IF EXISTS trg_user_emails_limit ON user_emails`,
+		`CREATE TRIGGER trg_user_emails_limit BEFORE INSERT ON user_emails FOR EACH ROW EXECUTE FUNCTION enforce_user_email_limit()`,
+		`CREATE OR REPLACE FUNCTION enforce_user_phone_limit() RETURNS trigger AS $$
+		DECLARE cnt integer;
+		BEGIN
+			PERFORM 1 FROM users WHERE id = NEW.user_id FOR UPDATE;
+			SELECT COUNT(*) INTO cnt FROM user_phones WHERE user_id = NEW.user_id;
+			IF cnt >= 2 THEN
+				RAISE EXCEPTION 'Maximum of 2 phone numbers allowed per account' USING ERRCODE = 'check_violation';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql`,
+		`DROP TRIGGER IF EXISTS trg_user_phones_limit ON user_phones`,
+		`CREATE TRIGGER trg_user_phones_limit BEFORE INSERT ON user_phones FOR EACH ROW EXECUTE FUNCTION enforce_user_phone_limit()`,
+		`CREATE OR REPLACE FUNCTION enforce_household_contact_limit() RETURNS trigger AS $$
+		DECLARE cnt integer;
+		BEGIN
+			PERFORM 1 FROM households WHERE id = NEW.household_id FOR UPDATE;
+			SELECT COUNT(*) INTO cnt FROM household_contacts WHERE household_id = NEW.household_id;
+			IF cnt >= 10 THEN
+				RAISE EXCEPTION 'Maximum of 10 contacts allowed per household' USING ERRCODE = 'check_violation';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql`,
+		`DROP TRIGGER IF EXISTS trg_household_contacts_limit ON household_contacts`,
+		`CREATE TRIGGER trg_household_contacts_limit BEFORE INSERT ON household_contacts FOR EACH ROW EXECUTE FUNCTION enforce_household_contact_limit()`,
+		`CREATE OR REPLACE FUNCTION enforce_user_min_age_18() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.dob IS NOT NULL AND LENGTH(TRIM(NEW.dob)) > 0 THEN
+				IF NEW.dob !~ '^\d{4}-\d{2}-\d{2}$' THEN
+					RAISE EXCEPTION 'Invalid user date of birth format' USING ERRCODE = 'check_violation';
+				END IF;
+				IF NEW.dob::date > (CURRENT_DATE - INTERVAL '18 years')::date THEN
+					RAISE EXCEPTION 'Account holders must be at least 18 years old' USING ERRCODE = 'check_violation';
+				END IF;
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql`,
+		`DROP TRIGGER IF EXISTS trg_users_min_age_18 ON users`,
+		`CREATE TRIGGER trg_users_min_age_18 BEFORE INSERT OR UPDATE OF dob ON users FOR EACH ROW EXECUTE FUNCTION enforce_user_min_age_18()`,
+		`CREATE OR REPLACE FUNCTION enforce_household_contact_min_age_17() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.dob IS NOT NULL AND LENGTH(TRIM(NEW.dob)) > 0 THEN
+				IF NEW.dob !~ '^\d{4}-\d{2}-\d{2}$' THEN
+					RAISE EXCEPTION 'Invalid contact date of birth format' USING ERRCODE = 'check_violation';
+				END IF;
+				IF NEW.dob::date > (CURRENT_DATE - INTERVAL '17 years')::date THEN
+					RAISE EXCEPTION 'Household contacts must be at least 17 years old' USING ERRCODE = 'check_violation';
+				END IF;
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql`,
+		`DROP TRIGGER IF EXISTS trg_household_contacts_min_age_17 ON household_contacts`,
+		`CREATE TRIGGER trg_household_contacts_min_age_17 BEFORE INSERT OR UPDATE OF dob ON household_contacts FOR EACH ROW EXECUTE FUNCTION enforce_household_contact_min_age_17()`,
+		`CREATE OR REPLACE FUNCTION enforce_recovery_codes_limit() RETURNS trigger AS $$
+		DECLARE cnt integer;
+		BEGIN
+			PERFORM 1 FROM users WHERE id = NEW.user_id FOR UPDATE;
+			SELECT COUNT(*) INTO cnt FROM recovery_codes WHERE user_id = NEW.user_id;
+			IF cnt >= 8 THEN
+				RAISE EXCEPTION 'Maximum of 8 recovery codes allowed per account' USING ERRCODE = 'check_violation';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql`,
+		`DROP TRIGGER IF EXISTS trg_recovery_codes_limit ON recovery_codes`,
+		`CREATE TRIGGER trg_recovery_codes_limit BEFORE INSERT ON recovery_codes FOR EACH ROW EXECUTE FUNCTION enforce_recovery_codes_limit()`,
+		`CREATE OR REPLACE FUNCTION enforce_notification_pref_limits() RETURNS trigger AS $$
+		DECLARE
+			max_cap integer;
+			cnt integer;
+			is_email boolean;
+		BEGIN
+			IF NEW.enabled IS NOT TRUE THEN
+				RETURN NEW;
+			END IF;
+			IF NEW.category = 'billing' THEN
+				max_cap := 2;
+			ELSIF NEW.category IN ('events', 'announcements') THEN
+				max_cap := 5;
+			ELSE
+				RETURN NEW;
+			END IF;
+			PERFORM 1 FROM users WHERE id = NEW.user_id FOR UPDATE;
+			is_email := NEW.target_type IN ('email', 'contact_email');
+			SELECT COUNT(*) INTO cnt
+			FROM notification_preferences
+			WHERE user_id = NEW.user_id
+			  AND category = NEW.category
+			  AND enabled = true
+			  AND id <> NEW.id
+			  AND (
+				(is_email AND target_type IN ('email', 'contact_email'))
+				OR (NOT is_email AND target_type IN ('phone', 'contact_phone'))
+			  );
+			IF cnt >= max_cap THEN
+				RAISE EXCEPTION 'Notification channel cap exceeded for category %', NEW.category USING ERRCODE = 'check_violation';
+			END IF;
+			RETURN NEW;
+		END;
+		$$ LANGUAGE plpgsql`,
+		`DROP TRIGGER IF EXISTS trg_notif_prefs_limits ON notification_preferences`,
+		`CREATE TRIGGER trg_notif_prefs_limits BEFORE INSERT OR UPDATE ON notification_preferences FOR EACH ROW EXECUTE FUNCTION enforce_notification_pref_limits()`,
 	}
 	for _, stmt := range ddlStmts {
 		if err := db.Exec(stmt).Error; err != nil {

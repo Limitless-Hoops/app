@@ -1080,12 +1080,19 @@ func GetLinkResult(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Connection not found"})
 	}
 
+	var emailCount int64
+	var phoneCount int64
+	database.DB.Model(&models.UserEmail{}).Where("user_id = ?", userID).Count(&emailCount)
+	database.DB.Model(&models.UserPhone{}).Where("user_id = ?", userID).Count(&phoneCount)
+
 	return c.JSON(fiber.Map{
 		"link_code":                rec.Code,
 		"connection":               conn.ToSummary(),
 		"suggested_email":          rec.SuggestedEmail,
 		"suggested_email_verified": rec.SuggestedEmailVerified,
 		"suggested_phone":          rec.SuggestedPhone,
+		"email_limit_reached":      emailCount >= 2,
+		"phone_limit_reached":      phoneCount >= 2,
 	})
 }
 
@@ -1130,9 +1137,11 @@ func AcceptConnectionContact(c *fiber.Ctx) error {
 	}
 
 	var req struct {
-		AddEmail bool   `json:"add_email"`
-		AddPhone bool   `json:"add_phone"`
-		LinkCode string `json:"link_code"`
+		AddEmail       bool   `json:"add_email"`
+		AddPhone       bool   `json:"add_phone"`
+		ReplaceEmailID string `json:"replace_email_id"`
+		ReplacePhoneID string `json:"replace_phone_id"`
+		LinkCode       string `json:"link_code"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
@@ -1146,6 +1155,27 @@ func AcceptConnectionContact(c *fiber.Ctx) error {
 		if req.AddEmail && conn.Email != "" {
 			var existing models.UserEmail
 			if err := tx.Where("user_id = ? AND LOWER(email) = ?", userID, normalizeEmail(conn.Email)).First(&existing).Error; err != nil {
+				var emailCount int64
+				tx.Model(&models.UserEmail{}).Where("user_id = ?", userID).Count(&emailCount)
+				if emailCount >= 2 {
+					repID := strings.TrimSpace(req.ReplaceEmailID)
+					if repID == "" {
+						return fiber.NewError(fiber.StatusBadRequest, "Maximum of 2 emails allowed per account. Remove an existing email or select a secondary email to replace.")
+					}
+					var rep models.UserEmail
+					if err := tx.Where("id = ? AND user_id = ?", repID, userID).First(&rep).Error; err != nil {
+						return fiber.NewError(fiber.StatusNotFound, "Selected email to replace was not found")
+					}
+					if rep.IsPrimary {
+						return fiber.NewError(fiber.StatusBadRequest, "Cannot replace your primary email address")
+					}
+					if err := tx.Where("user_id = ? AND target_type = ? AND target_id = ?", userID, "email", rep.ID).Delete(&models.NotificationPreference{}).Error; err != nil {
+						return err
+					}
+					if err := tx.Delete(&rep).Error; err != nil {
+						return err
+					}
+				}
 				ue := models.UserEmail{
 					ID:             uuid.New().String(),
 					UserID:         userID,
@@ -1178,6 +1208,27 @@ func AcceptConnectionContact(c *fiber.Ctx) error {
 		if req.AddPhone && conn.Phone != "" {
 			var existing models.UserPhone
 			if err := tx.Where("user_id = ? AND phone = ?", userID, conn.Phone).First(&existing).Error; err != nil {
+				var phoneCount int64
+				tx.Model(&models.UserPhone{}).Where("user_id = ?", userID).Count(&phoneCount)
+				if phoneCount >= 2 {
+					repID := strings.TrimSpace(req.ReplacePhoneID)
+					if repID == "" {
+						return fiber.NewError(fiber.StatusBadRequest, "Maximum of 2 phone numbers allowed per account. Remove an existing phone or select a secondary phone to replace.")
+					}
+					var rep models.UserPhone
+					if err := tx.Where("id = ? AND user_id = ?", repID, userID).First(&rep).Error; err != nil {
+						return fiber.NewError(fiber.StatusNotFound, "Selected phone number to replace was not found")
+					}
+					if rep.IsPrimary {
+						return fiber.NewError(fiber.StatusBadRequest, "Cannot replace your primary phone number")
+					}
+					if err := tx.Where("user_id = ? AND target_type = ? AND target_id = ?", userID, "phone", rep.ID).Delete(&models.NotificationPreference{}).Error; err != nil {
+						return err
+					}
+					if err := tx.Delete(&rep).Error; err != nil {
+						return err
+					}
+				}
 				up := models.UserPhone{
 					ID:         uuid.New().String(),
 					UserID:     userID,
@@ -1208,7 +1259,7 @@ func AcceptConnectionContact(c *fiber.Ctx) error {
 		return nil
 	})
 	if txErr != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to add secondary contact"})
+		return respondFiberError(c, txErr)
 	}
 
 	if code := strings.TrimSpace(req.LinkCode); code != "" {

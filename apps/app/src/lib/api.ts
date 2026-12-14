@@ -50,6 +50,8 @@ export interface LinkResult {
   suggested_email?: string;
   suggested_email_verified?: boolean;
   suggested_phone?: string;
+  email_limit_reached?: boolean;
+  phone_limit_reached?: boolean;
 }
 
 export interface AuthUserContact {
@@ -508,7 +510,13 @@ export async function dismissOAuthLinkResult(code?: string): Promise<void> {
 
 export async function acceptConnectionContact(
   connectionId: string,
-  payload: { add_email?: boolean; add_phone?: boolean; link_code?: string },
+  payload: {
+    add_email?: boolean;
+    add_phone?: boolean;
+    replace_email_id?: string;
+    replace_phone_id?: string;
+    link_code?: string;
+  },
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const res = await apiFetch(`/api/users/me/connections/${encodeURIComponent(connectionId)}/accept-contact`, {
