@@ -169,16 +169,12 @@ func main() {
 
 			// Create Player (assigning personID so all legacy references match)
 			player := models.Player{
-				ID:                  personID,
-				FirstName:           row["PlayerName"],
-				Grade2027_28:        row["Grade2027_28"],
-				ReferenceSchoolYear: row["ReferenceSchoolYear"],
-				GraduationYear:      row["GraduationYear"],
-				PublicDisplayName:   row["PublicDisplayName"],
-				ReferralCode:        row["ReferralCode"],
-				Venmo:               row["Venmo"],
-				Status:              row["Status"],
-				Notes:               row["Notes"],
+				ID:             personID,
+				FirstName:      row["PlayerName"],
+				Gender:         row["Gender"],
+				GraduationYear: row["GraduationYear"],
+				Status:         row["Status"],
+				Notes:          row["Notes"],
 			}
 			if err := tx.Save(&player).Error; err != nil {
 				return err

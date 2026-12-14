@@ -5,7 +5,20 @@ services:
       context: .
       dockerfile_inline: |
         FROM node:22
-    command: sh -c "find /app/node_modules -maxdepth 1 -name '.*-*' -exec rm -rf {} + 2>/dev/null || true; if [ -n \"$$GITHUB_TOKEN\" ]; then npm config set //npm.pkg.github.com/:_authToken \"$$GITHUB_TOKEN\"; fi && npm install && npm run dev --workspace=@lh/app -- --host 0.0.0.0 --port 5173"
+    command:
+      - sh
+      - -c
+      - |
+        find /app/node_modules -maxdepth 1 -name '.*-*' -exec rm -rf {} + 2>/dev/null || true
+        LOCK_HASH=$$(sha256sum package-lock.json 2>/dev/null | cut -d' ' -f1 || echo none)
+        CACHED_HASH=$$(cat /app/node_modules/.lh-lock-hash 2>/dev/null || echo "")
+        if [ ! -d /app/node_modules/@lh/ui ] || [ "$$LOCK_HASH" != "$$CACHED_HASH" ]; then
+          if [ -n "$$GITHUB_TOKEN" ]; then
+            npm config set //npm.pkg.github.com/:_authToken "$$GITHUB_TOKEN"
+          fi
+          npm install && printf "%s" "$$LOCK_HASH" > /app/node_modules/.lh-lock-hash
+        fi
+        exec npm run dev --workspace=@lh/app -- --host 0.0.0.0 --port 5173
     working_dir: /app
     volumes:
       - .:/app

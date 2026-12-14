@@ -489,7 +489,15 @@ func getOrCreateUserByEmail(email string) (models.User, error) {
 
 func loadHouseholdForUser(userID string) *models.Household {
 	var hh models.Household
-	if err := database.DB.Preload("Players").Where("owner_id = ?", userID).First(&hh).Error; err == nil {
+	if err := database.DB.
+		Preload("Players").
+		Preload("Players.Contacts").
+		Preload("Players.EmergencyContacts", func(db *gorm.DB) *gorm.DB { return db.Order("priority ASC") }).
+		Preload("Contacts", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Relationships", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Where("owner_id = ?", userID).
+		First(&hh).Error; err == nil {
+		populateHouseholdRelations(&hh)
 		return &hh
 	}
 	return nil

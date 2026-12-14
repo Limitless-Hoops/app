@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,17 +19,34 @@ type CreateHouseholdRequest struct {
 	Parent struct {
 		FirstName                  string `json:"first_name"`
 		LastName                   string `json:"last_name"`
+		DOB                        string `json:"dob"`
+		Gender                     string `json:"gender"`
 		Email                      string `json:"email"`
 		Phone                      string `json:"phone"`
-		DOB                        string `json:"dob"`
 		KeepPulledEmailAsSecondary bool   `json:"keep_pulled_email_as_secondary"`
 		KeepPulledPhoneAsSecondary bool   `json:"keep_pulled_phone_as_secondary"`
 	} `json:"parent"`
 	Players []struct {
 		FirstName      string `json:"first_name"`
 		LastName       string `json:"last_name"`
+		Gender         string `json:"gender"`
 		GraduationYear string `json:"graduation_year"`
 	} `json:"players"`
+}
+
+func normalizeGender(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "male":
+		return "male", true
+	case "female":
+		return "female", true
+	default:
+		return "", false
+	}
+}
+
+func generateReferralCode() string {
+	return "LH-" + strings.ToUpper(strings.ReplaceAll(uuid.New().String(), "-", "")[:8])
 }
 
 func createDefaultContactNotifPrefs(tx *gorm.DB, userID, targetType, targetID string) error {
@@ -525,6 +544,20 @@ func CreateHousehold(c *fiber.Ctx) error {
 	}
 	req.Parent.Phone = phone
 
+	parentGender, ok := normalizeGender(req.Parent.Gender)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Parent gender is required (male or female)"})
+	}
+	req.Parent.Gender = parentGender
+
+	for i := range req.Players {
+		pGender, ok := normalizeGender(req.Players[i].Gender)
+		if !ok {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Gender (male or female) is required for each player"})
+		}
+		req.Players[i].Gender = pGender
+	}
+
 	// Age validation (18+) — H6: use proper calendar arithmetic, not 18*365 days
 	if req.Parent.DOB == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Date of birth is required"})
@@ -536,7 +569,9 @@ func CreateHousehold(c *fiber.Ctx) error {
 	now := time.Now()
 	minAge := time.Date(now.Year()-18, now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	if dobTime.After(minAge) {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "You must be at least 18 years old to create an account"})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Account holders must be 18+ for legal & billing terms. If you're under 18, a parent or guardian must create the account and add you as a dependent.",
+		})
 	}
 
 	// Determine source provider and auth method from JWT locals
@@ -570,6 +605,12 @@ func CreateHousehold(c *fiber.Ctx) error {
 			if user.DOB == "" && req.Parent.DOB != "" {
 				updates["dob"] = req.Parent.DOB
 			}
+			if user.Gender == "" && req.Parent.Gender != "" {
+				updates["gender"] = req.Parent.Gender
+			}
+			if user.ReferralCode == "" {
+				updates["referral_code"] = generateReferralCode()
+			}
 			if len(updates) > 0 {
 				updates["updated_at"] = time.Now()
 				if err := tx.Model(&user).Updates(updates).Error; err != nil {
@@ -586,12 +627,14 @@ func CreateHousehold(c *fiber.Ctx) error {
 		} else {
 			// 2. User does not exist yet — create new user with ID = sub
 			user = models.User{
-				ID:        sub,
-				FirstName: req.Parent.FirstName,
-				LastName:  req.Parent.LastName,
-				DOB:       req.Parent.DOB,
-				CreatedAt: time.Now(),
-				UpdatedAt: time.Now(),
+				ID:           sub,
+				FirstName:    req.Parent.FirstName,
+				LastName:     req.Parent.LastName,
+				DOB:          req.Parent.DOB,
+				Gender:       req.Parent.Gender,
+				ReferralCode: generateReferralCode(),
+				CreatedAt:    time.Now(),
+				UpdatedAt:    time.Now(),
 			}
 			if err := tx.Create(&user).Error; err != nil {
 				return err
@@ -631,6 +674,7 @@ func CreateHousehold(c *fiber.Ctx) error {
 				ID:             playerID,
 				FirstName:      pReq.FirstName,
 				LastName:       pReq.LastName,
+				Gender:         pReq.Gender,
 				GraduationYear: pReq.GraduationYear,
 				CreatedAt:      time.Now(),
 				UpdatedAt:      time.Now(),
@@ -691,10 +735,15 @@ func GetMyHousehold(c *fiber.Ctx) error {
 		Preload("Owner.Emails").
 		Preload("Owner.Phones").
 		Preload("Players").
+		Preload("Players.Contacts").
+		Preload("Players.EmergencyContacts", func(db *gorm.DB) *gorm.DB { return db.Order("priority ASC") }).
+		Preload("Contacts", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Relationships", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
 		First(&household, "owner_id = ?", sub).Error; err != nil {
 		return c.JSON(nil)
 	}
 
+	populateHouseholdRelations(&household)
 	return c.JSON(household)
 }
 
@@ -702,31 +751,64 @@ func GetHousehold(c *fiber.Ctx) error {
 	id := c.Params("id")
 
 	var household models.Household
-	// Preload the related Users and Players
-	if err := database.DB.Preload("Users").Preload("Players").First(&household, "id = ?", id).Error; err != nil {
+	if err := database.DB.
+		Preload("Owner").
+		Preload("Players").
+		Preload("Players.EmergencyContacts", func(db *gorm.DB) *gorm.DB { return db.Order("priority ASC") }).
+		Preload("Contacts", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Relationships", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		First(&household, "id = ?", id).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Household not found",
 		})
 	}
 
+	populateHouseholdRelations(&household)
 	return c.JSON(household)
 }
 
+type RelationshipInput struct {
+	FromType     string `json:"from_type"`
+	FromID       string `json:"from_id"`
+	ToType       string `json:"to_type"`
+	ToID         string `json:"to_id"`
+	Relationship string `json:"relationship"`
+	CustomLabel  string `json:"custom_label"`
+}
+
+type EmergencyContactInput struct {
+	ContactType string `json:"contact_type"` // "user" | "contact"
+	ContactID   string `json:"contact_id"`
+	Priority    int    `json:"priority"`
+}
+
 type AddPlayerRequest struct {
-	FirstName      string `json:"first_name"`
-	LastName       string `json:"last_name"`
-	DOB            string `json:"dob"`
-	GraduationYear string `json:"graduation_year"`
-	Email          string `json:"email"`
-	Phone          string `json:"phone"`
-	Relationship   string `json:"relationship"`
+	FirstName         string                  `json:"first_name"`
+	LastName          string                  `json:"last_name"`
+	DOB               string                  `json:"dob"`
+	Gender            string                  `json:"gender"`
+	GraduationYear    string                  `json:"graduation_year"`
+	Email             string                  `json:"email"`
+	Phone             string                  `json:"phone"`
+	Relationship      string                  `json:"relationship"`
+	Relationships     []RelationshipInput     `json:"relationships"`
+	EmergencyContacts []EmergencyContactInput `json:"emergency_contacts"`
 }
 
 func AddPlayer(c *fiber.Ctx) error {
 	householdID := c.Params("id")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+
 	var req AddPlayerRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+
+	gender, ok := normalizeGender(req.Gender)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Player gender is required (male or female)"})
 	}
 
 	if req.DOB != "" {
@@ -736,36 +818,95 @@ func AddPlayer(c *fiber.Ctx) error {
 		}
 	}
 
+	gradYear, gradErr := validateGraduationYear(req.GraduationYear, req.DOB, time.Now())
+	if gradErr != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": gradErr.Error()})
+	}
+
+	var hh models.Household
+	if err := database.DB.Select("id, owner_id").First(&hh, "id = ?", householdID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Household not found"})
+	}
+
+	relsToCreate := req.Relationships
+	if len(relsToCreate) == 0 && strings.TrimSpace(req.Relationship) != "" {
+		rel, custom, valid := normalizeRelationship(req.Relationship, req.Relationship)
+		if valid {
+			relsToCreate = []RelationshipInput{{
+				FromType:     "user",
+				FromID:       hh.OwnerID,
+				ToType:       "player",
+				ToID:         "",
+				Relationship: rel,
+				CustomLabel:  custom,
+			}}
+		}
+	}
+
+	hasOwnerRelationship := false
+	for _, r := range relsToCreate {
+		fromType := strings.TrimSpace(r.FromType)
+		fromID := strings.TrimSpace(r.FromID)
+		toType := strings.TrimSpace(r.ToType)
+		if fromType == "" {
+			fromType = "user"
+		}
+		if fromType == "user" && fromID == "" {
+			fromID = hh.OwnerID
+		}
+		if toType == "" {
+			toType = "player"
+		}
+		if fromType == "user" && fromID == hh.OwnerID && toType == "player" {
+			if _, _, valid := normalizeRelationship(r.Relationship, r.CustomLabel); valid {
+				hasOwnerRelationship = true
+				break
+			}
+		}
+	}
+	if !hasOwnerRelationship {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Relationship to the account owner is required when adding a dependent"})
+	}
+
 	playerID := uuid.New().String()
+	now := time.Now()
 	player := models.Player{
 		ID:             playerID,
-		FirstName:      req.FirstName,
-		LastName:       req.LastName,
+		FirstName:      strings.TrimSpace(req.FirstName),
+		LastName:       strings.TrimSpace(req.LastName),
 		DOB:            req.DOB,
-		GraduationYear: req.GraduationYear,
-		Email:          req.Email,
-		Phone:          req.Phone,
-		CreatedAt:      time.Now(),
-		UpdatedAt:      time.Now(),
+		Gender:         gender,
+		GraduationYear: gradYear,
+		Email:          strings.TrimSpace(req.Email),
+		Phone:          normalizePhone(req.Phone),
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&player).Error; err != nil {
 			return err
 		}
-		
+
 		hp := models.HouseholdPlayer{
 			HouseholdID:  householdID,
 			PlayerID:     player.ID,
-			Relationship: req.Relationship,
+			Relationship: strings.TrimSpace(req.Relationship),
 		}
 		if err := tx.Create(&hp).Error; err != nil {
 			return err
 		}
-		return nil
+
+		if err := syncPlayerRelationshipsTx(tx, householdID, hh.OwnerID, player.ID, relsToCreate, false); err != nil {
+			return err
+		}
+		return syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, player.ID, req.EmergencyContacts)
 	})
 
 	if err != nil {
+		if fe, isFE := err.(*fiber.Error); isFE {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error":   "Failed to create player",
 			"details": err.Error(),
@@ -778,6 +919,7 @@ func AddPlayer(c *fiber.Ctx) error {
 type AddPlayerContactRequest struct {
 	FirstName    string `json:"first_name"`
 	LastName     string `json:"last_name"`
+	Gender       string `json:"gender"`
 	Phone        string `json:"phone"`
 	Email        string `json:"email"`
 	Relationship string `json:"relationship"`
@@ -799,11 +941,17 @@ func AddPlayerContact(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
 
+	gender, ok := normalizeGender(req.Gender)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Contact gender is required (male or female)"})
+	}
+
 	contact := models.PlayerContact{
 		ID:           uuid.New().String(),
 		PlayerID:     playerID,
 		FirstName:    req.FirstName,
 		LastName:     req.LastName,
+		Gender:       gender,
 		Phone:        req.Phone,
 		Email:        req.Email,
 		Relationship: req.Relationship,
@@ -820,9 +968,197 @@ func AddPlayerContact(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(contact)
 }
 
-func RemovePlayerContact(c *fiber.Ctx) error {
+func verifyHouseholdOwner(c *fiber.Ctx, householdID string) error {
+	sub, _ := c.Locals("user_id").(string)
+	if sub == "" {
+		return fiber.NewError(fiber.StatusUnauthorized, "Unauthorized")
+	}
+	var hh models.Household
+	if err := database.DB.Select("id").Where("id = ? AND owner_id = ?", householdID, sub).First(&hh).Error; err != nil {
+		return fiber.NewError(fiber.StatusNotFound, "Household not found")
+	}
+	return nil
+}
+
+func verifyPlayerOwner(c *fiber.Ctx, playerID string) error {
+	sub, _ := c.Locals("user_id").(string)
+	if sub == "" {
+		return fiber.NewError(fiber.StatusUnauthorized, "Unauthorized")
+	}
+	var count int64
+	database.DB.Table("household_players").
+		Joins("JOIN households ON households.id = household_players.household_id").
+		Where("household_players.player_id = ? AND households.owner_id = ?", playerID, sub).
+		Count(&count)
+	if count == 0 {
+		return fiber.NewError(fiber.StatusNotFound, "Player not found")
+	}
+	return nil
+}
+
+func UpdatePlayer(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	playerID := c.Params("playerId")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return c.Status(err.(*fiber.Error).Code).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	var link models.HouseholdPlayer
+	if err := database.DB.Where("household_id = ? AND player_id = ?", householdID, playerID).First(&link).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Player not found in household"})
+	}
+
+	var req AddPlayerRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+
+	gender, ok := normalizeGender(req.Gender)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Player gender is required (male or female)"})
+	}
+	if strings.TrimSpace(req.FirstName) == "" || strings.TrimSpace(req.LastName) == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "First and last name are required"})
+	}
+	if req.DOB != "" {
+		if dobTime, err := time.Parse("2006-01-02", req.DOB); err == nil && dobTime.After(time.Now()) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Date of birth cannot be in the future"})
+		}
+	}
+
+	gradYear, gradErr := validateGraduationYear(req.GraduationYear, req.DOB, time.Now())
+	if gradErr != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": gradErr.Error()})
+	}
+
+	var hh models.Household
+	if err := database.DB.Select("id, owner_id").First(&hh, "id = ?", householdID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Household not found"})
+	}
+
+	updates := map[string]interface{}{
+		"first_name":      strings.TrimSpace(req.FirstName),
+		"last_name":       strings.TrimSpace(req.LastName),
+		"dob":             req.DOB,
+		"gender":          gender,
+		"graduation_year": gradYear,
+		"email":           strings.TrimSpace(req.Email),
+		"phone":           normalizePhone(req.Phone),
+		"updated_at":      time.Now(),
+	}
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.Player{}).Where("id = ?", playerID).Updates(updates).Error; err != nil {
+			return err
+		}
+		if req.Relationships != nil {
+			if err := syncPlayerRelationshipsTx(tx, householdID, hh.OwnerID, playerID, req.Relationships, true); err != nil {
+				return err
+			}
+		}
+		if req.EmergencyContacts != nil {
+			if err := syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, playerID, req.EmergencyContacts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var updated models.Player
+	_ = database.DB.
+		Preload("Contacts").
+		Preload("EmergencyContacts", func(db *gorm.DB) *gorm.DB { return db.Order("priority ASC") }).
+		First(&updated, "id = ?", playerID)
+	return c.JSON(updated)
+}
+
+func RemovePlayer(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	playerID := c.Params("playerId")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return c.Status(err.(*fiber.Error).Code).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&models.PlayerContact{}, "player_id = ?", playerID).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(&models.PlayerEmergencyContact{}, "player_id = ?", playerID).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(&models.HouseholdContactPlayer{}, "player_id = ?", playerID).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(
+			&models.PersonRelationship{},
+			"household_id = ? AND ((from_type = 'player' AND from_id = ?) OR (to_type = 'player' AND to_id = ?))",
+			householdID, playerID, playerID,
+		).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(&models.HouseholdPlayer{}, "household_id = ? AND player_id = ?", householdID, playerID).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.Player{}, "id = ?", playerID).Error
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to remove player"})
+	}
+	return c.JSON(fiber.Map{"message": "Player removed"})
+}
+
+func UpdatePlayerContact(c *fiber.Ctx) error {
+	playerID := c.Params("id")
 	contactID := c.Params("contactId")
-	if err := database.DB.Delete(&models.PlayerContact{}, "id = ?", contactID).Error; err != nil {
+	if err := verifyPlayerOwner(c, playerID); err != nil {
+		return c.Status(err.(*fiber.Error).Code).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	var req AddPlayerContactRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+
+	gender, ok := normalizeGender(req.Gender)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Contact gender is required (male or female)"})
+	}
+	if strings.TrimSpace(req.FirstName) == "" || strings.TrimSpace(req.LastName) == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "First and last name are required"})
+	}
+
+	updates := map[string]interface{}{
+		"first_name":    strings.TrimSpace(req.FirstName),
+		"last_name":     strings.TrimSpace(req.LastName),
+		"gender":        gender,
+		"phone":         normalizePhone(req.Phone),
+		"email":         strings.TrimSpace(req.Email),
+		"relationship":  strings.TrimSpace(req.Relationship),
+		"receive_sms":   req.ReceiveSMS,
+		"receive_email": req.ReceiveEmail,
+		"updated_at":    time.Now(),
+	}
+	res := database.DB.Model(&models.PlayerContact{}).Where("id = ? AND player_id = ?", contactID, playerID).Updates(updates)
+	if res.Error != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update contact"})
+	}
+	if res.RowsAffected == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Contact not found"})
+	}
+
+	var updated models.PlayerContact
+	_ = database.DB.First(&updated, "id = ?", contactID)
+	return c.JSON(updated)
+}
+
+func RemovePlayerContact(c *fiber.Ctx) error {
+	playerID := c.Params("id")
+	contactID := c.Params("contactId")
+	if err := verifyPlayerOwner(c, playerID); err != nil {
+		return c.Status(err.(*fiber.Error).Code).JSON(fiber.Map{"error": err.Error()})
+	}
+	if err := database.DB.Delete(&models.PlayerContact{}, "id = ? AND player_id = ?", contactID, playerID).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to remove contact"})
 	}
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{"message": "Contact removed"})
@@ -832,6 +1168,7 @@ type UpdateMyPersonalInfoRequest struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	DOB       string `json:"dob"`
+	Gender    string `json:"gender"`
 }
 
 func UpdateMyPersonalInfo(c *fiber.Ctx) error {
@@ -846,6 +1183,13 @@ func UpdateMyPersonalInfo(c *fiber.Ctx) error {
 	if req.FirstName != "" { updates["first_name"] = req.FirstName }
 	if req.LastName != "" { updates["last_name"] = req.LastName }
 	if req.DOB != "" { updates["dob"] = req.DOB }
+	if strings.TrimSpace(req.Gender) != "" {
+		gender, ok := normalizeGender(req.Gender)
+		if !ok {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Gender must be male or female"})
+		}
+		updates["gender"] = gender
+	}
 
 	if len(updates) > 0 {
 		if err := database.DB.Model(&models.User{}).Where("id = ?", sub).Updates(updates).Error; err != nil {
@@ -854,4 +1198,798 @@ func UpdateMyPersonalInfo(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{"message": "Profile updated"})
+}
+
+type HouseholdContactRequest struct {
+	FirstName     string               `json:"first_name"`
+	LastName      string               `json:"last_name"`
+	DOB           string               `json:"dob"`
+	Gender        string               `json:"gender"`
+	Phone         string               `json:"phone"`
+	Email         string               `json:"email"`
+	ReceiveSMS    *bool                `json:"receive_sms"`
+	ReceiveEmail  *bool                `json:"receive_email"`
+	PlayerIDs     *[]string            `json:"player_ids"`
+	Relationships *[]RelationshipInput `json:"relationships"`
+}
+
+func respondFiberError(c *fiber.Ctx, err error) error {
+	if fe, ok := err.(*fiber.Error); ok {
+		return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+	}
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+}
+
+func normalizeRelationship(raw, customLabel string) (string, string, bool) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	c := strings.TrimSpace(customLabel)
+
+	switch v {
+	case "parent_guardian", "parent/guardian", "parent", "guardian":
+		return "parent_guardian", "", true
+	case "grandparent":
+		return "grandparent", "", true
+	case "aunt_uncle", "aunt/uncle", "aunt", "uncle":
+		return "aunt_uncle", "", true
+	case "sibling", "brother", "sister":
+		return "sibling", "", true
+	case "other", "other (fill in)":
+		if c == "" {
+			return "other", "", false
+		}
+		return "other", c, true
+	default:
+		if v == "" {
+			return "", "", false
+		}
+		// Fallback custom label if caller sent free text directly without "other"
+		if c == "" {
+			c = strings.TrimSpace(raw)
+		}
+		return "other", c, true
+	}
+}
+
+func populateHouseholdRelations(hh *models.Household) {
+	if hh == nil || hh.ID == "" {
+		return
+	}
+	if hh.Players == nil {
+		hh.Players = []models.Player{}
+	}
+	if hh.Contacts == nil {
+		hh.Contacts = []models.HouseholdContact{}
+	}
+	if hh.Relationships == nil {
+		hh.Relationships = []models.PersonRelationship{}
+	}
+
+	for i := range hh.Players {
+		if hh.Players[i].EmergencyContacts == nil {
+			hh.Players[i].EmergencyContacts = []models.PlayerEmergencyContact{}
+		}
+	}
+
+	if len(hh.Contacts) == 0 {
+		return
+	}
+
+	contactIDs := make([]string, 0, len(hh.Contacts))
+	for _, ct := range hh.Contacts {
+		contactIDs = append(contactIDs, ct.ID)
+	}
+
+	var links []models.HouseholdContactPlayer
+	_ = database.DB.Where("household_contact_id IN ?", contactIDs).Order("created_at ASC").Find(&links).Error
+
+	playerMap := make(map[string][]string, len(hh.Contacts))
+	for _, l := range links {
+		playerMap[l.HouseholdContactID] = append(playerMap[l.HouseholdContactID], l.PlayerID)
+	}
+
+	for i := range hh.Contacts {
+		pids := playerMap[hh.Contacts[i].ID]
+		if pids == nil {
+			pids = []string{}
+		}
+		hh.Contacts[i].PlayerIDs = pids
+	}
+}
+
+func verifyHouseholdPersonTx(tx *gorm.DB, householdID, personType, personID string) bool {
+	if householdID == "" || personID == "" {
+		return false
+	}
+	var count int64
+	switch personType {
+	case "user":
+		tx.Model(&models.Household{}).Where("id = ? AND owner_id = ?", householdID, personID).Count(&count)
+	case "player":
+		tx.Model(&models.HouseholdPlayer{}).Where("household_id = ? AND player_id = ?", householdID, personID).Count(&count)
+	case "contact":
+		tx.Model(&models.HouseholdContact{}).Where("household_id = ? AND id = ?", householdID, personID).Count(&count)
+	default:
+		return false
+	}
+	return count > 0
+}
+
+func upsertRelationshipTx(tx *gorm.DB, householdID, fromType, fromID, toType, toID, rawRel, customLabel string) error {
+	if fromType == toType && fromID == toID {
+		return fiber.NewError(fiber.StatusBadRequest, "Cannot create a relationship to the same person")
+	}
+	if (fromType == "user" && toType == "contact") || (fromType == "contact" && toType == "user") {
+		return fiber.NewError(fiber.StatusBadRequest, "Relationships between account owners and contacts are not supported")
+	}
+	if !verifyHouseholdPersonTx(tx, householdID, fromType, fromID) {
+		return fiber.NewError(fiber.StatusBadRequest, "Source person does not belong to this household")
+	}
+	if !verifyHouseholdPersonTx(tx, householdID, toType, toID) {
+		return fiber.NewError(fiber.StatusBadRequest, "Target person does not belong to this household")
+	}
+	rel, custom, ok := normalizeRelationship(rawRel, customLabel)
+	if !ok {
+		return fiber.NewError(fiber.StatusBadRequest, "Relationship type is required (and custom label when Other is selected)")
+	}
+
+	var existing []models.PersonRelationship
+	if err := tx.Where(
+		"household_id = ? AND from_type = ? AND from_id = ? AND to_type = ? AND to_id = ?",
+		householdID, fromType, fromID, toType, toID,
+	).Limit(1).Find(&existing).Error; err != nil {
+		return err
+	}
+	if len(existing) > 0 {
+		return tx.Model(&existing[0]).Updates(map[string]interface{}{
+			"relationship": rel,
+			"custom_label": custom,
+			"updated_at":   time.Now(),
+		}).Error
+	}
+
+	now := time.Now()
+	row := models.PersonRelationship{
+		ID:           uuid.New().String(),
+		HouseholdID:  householdID,
+		FromType:     fromType,
+		FromID:       fromID,
+		ToType:       toType,
+		ToID:         toID,
+		Relationship: rel,
+		CustomLabel:  custom,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	return tx.Create(&row).Error
+}
+
+func syncPlayerRelationshipsTx(tx *gorm.DB, householdID, ownerID, playerID string, rels []RelationshipInput, replaceExisting bool) error {
+	if replaceExisting {
+		if err := tx.Delete(&models.PersonRelationship{}, "household_id = ? AND to_type = 'player' AND to_id = ?", householdID, playerID).Error; err != nil {
+			return err
+		}
+	}
+	for _, r := range rels {
+		fromType := strings.TrimSpace(r.FromType)
+		fromID := strings.TrimSpace(r.FromID)
+		toType := strings.TrimSpace(r.ToType)
+		toID := strings.TrimSpace(r.ToID)
+
+		if fromType == "" {
+			fromType = "user"
+		}
+		if fromType == "user" && fromID == "" {
+			fromID = ownerID
+		}
+		if fromType == "player" && fromID == "" {
+			fromID = playerID
+		}
+		if toType == "" {
+			toType = "player"
+		}
+		if toType == "player" && toID == "" {
+			toID = playerID
+		}
+		if toType == "user" && toID == "" {
+			toID = ownerID
+		}
+
+		if err := upsertRelationshipTx(tx, householdID, fromType, fromID, toType, toID, r.Relationship, r.CustomLabel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncContactLinksTx(tx *gorm.DB, householdID, contactID string, playerIDs *[]string, rels *[]RelationshipInput) ([]string, error) {
+	var resolvedPlayerIDs []string
+	if playerIDs != nil {
+		if err := tx.Delete(&models.HouseholdContactPlayer{}, "household_contact_id = ?", contactID).Error; err != nil {
+			return nil, err
+		}
+		seen := make(map[string]struct{}, len(*playerIDs))
+		for _, pid := range *playerIDs {
+			pid = strings.TrimSpace(pid)
+			if pid == "" {
+				continue
+			}
+			if _, exists := seen[pid]; exists {
+				continue
+			}
+			if !verifyHouseholdPersonTx(tx, householdID, "player", pid) {
+				return nil, fiber.NewError(fiber.StatusBadRequest, "Subscribed dependent does not belong to this household")
+			}
+			seen[pid] = struct{}{}
+			resolvedPlayerIDs = append(resolvedPlayerIDs, pid)
+			link := models.HouseholdContactPlayer{
+				HouseholdContactID: contactID,
+				PlayerID:           pid,
+				CreatedAt:          time.Now(),
+			}
+			if err := tx.Create(&link).Error; err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if rels != nil {
+		if err := tx.Delete(&models.PersonRelationship{}, "household_id = ? AND from_type = 'contact' AND from_id = ?", householdID, contactID).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range *rels {
+			fromType := strings.TrimSpace(r.FromType)
+			fromID := strings.TrimSpace(r.FromID)
+			toType := strings.TrimSpace(r.ToType)
+			toID := strings.TrimSpace(r.ToID)
+
+			if fromType == "" {
+				fromType = "contact"
+			}
+			if fromType == "contact" && fromID == "" {
+				fromID = contactID
+			}
+			if toType == "contact" && toID == "" {
+				toID = contactID
+			}
+			if err := upsertRelationshipTx(tx, householdID, fromType, fromID, toType, toID, r.Relationship, r.CustomLabel); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if resolvedPlayerIDs == nil {
+		resolvedPlayerIDs = []string{}
+	}
+	return resolvedPlayerIDs, nil
+}
+
+const MaxHouseholdContacts = 10
+
+func syncHouseholdContactNotifPrefsTx(tx *gorm.DB, ownerID, contactID, email, phone string) error {
+	if email != "" {
+		if err := ensureNotificationPrefsForTargetTx(tx, ownerID, "contact_email", contactID); err != nil {
+			return err
+		}
+	} else {
+		if err := tx.Delete(&models.NotificationPreference{}, "target_id = ? AND target_type = ?", contactID, "contact_email").Error; err != nil {
+			return err
+		}
+	}
+	if phone != "" {
+		if err := ensureNotificationPrefsForTargetTx(tx, ownerID, "contact_phone", contactID); err != nil {
+			return err
+		}
+	} else {
+		if err := tx.Delete(&models.NotificationPreference{}, "target_id = ? AND target_type = ?", contactID, "contact_phone").Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func AddHouseholdContact(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+	ownerID, _ := c.Locals("user_id").(string)
+
+	var existingContactCount int64
+	database.DB.Model(&models.HouseholdContact{}).Where("household_id = ?", householdID).Count(&existingContactCount)
+	if existingContactCount >= MaxHouseholdContacts {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("You can add up to %d contacts per household.", MaxHouseholdContacts),
+		})
+	}
+
+	var req HouseholdContactRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+
+	gender, ok := normalizeGender(req.Gender)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Contact gender is required (male or female)"})
+	}
+	if strings.TrimSpace(req.FirstName) == "" || strings.TrimSpace(req.LastName) == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "First and last name are required"})
+	}
+	dob, dobErr := validateMinimumAgeDOB(req.DOB, 17, time.Now())
+	if dobErr != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": dobErr.Error()})
+	}
+
+	receiveSMS := true
+	if req.ReceiveSMS != nil {
+		receiveSMS = *req.ReceiveSMS
+	}
+	receiveEmail := true
+	if req.ReceiveEmail != nil {
+		receiveEmail = *req.ReceiveEmail
+	}
+
+	now := time.Now()
+	contact := models.HouseholdContact{
+		ID:           uuid.New().String(),
+		HouseholdID:  householdID,
+		FirstName:    strings.TrimSpace(req.FirstName),
+		LastName:     strings.TrimSpace(req.LastName),
+		DOB:          dob,
+		Gender:       gender,
+		Phone:        normalizePhone(req.Phone),
+		Email:        strings.TrimSpace(req.Email),
+		ReceiveSMS:   receiveSMS,
+		ReceiveEmail: receiveEmail,
+		PlayerIDs:    []string{},
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&contact).Error; err != nil {
+			return err
+		}
+		pids, err := syncContactLinksTx(tx, householdID, contact.ID, req.PlayerIDs, req.Relationships)
+		if err != nil {
+			return err
+		}
+		contact.PlayerIDs = pids
+		return syncHouseholdContactNotifPrefsTx(tx, ownerID, contact.ID, contact.Email, contact.Phone)
+	})
+	if err != nil {
+		return respondFiberError(c, err)
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(contact)
+}
+
+func UpdateHouseholdContact(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	contactID := c.Params("contactId")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var existing models.HouseholdContact
+	if err := database.DB.Where("id = ? AND household_id = ?", contactID, householdID).First(&existing).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Contact not found"})
+	}
+
+	var req HouseholdContactRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+
+	gender, ok := normalizeGender(req.Gender)
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Contact gender is required (male or female)"})
+	}
+	if strings.TrimSpace(req.FirstName) == "" || strings.TrimSpace(req.LastName) == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "First and last name are required"})
+	}
+	dob, dobErr := validateMinimumAgeDOB(req.DOB, 17, time.Now())
+	if dobErr != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": dobErr.Error()})
+	}
+
+	receiveSMS := existing.ReceiveSMS
+	if req.ReceiveSMS != nil {
+		receiveSMS = *req.ReceiveSMS
+	}
+	receiveEmail := existing.ReceiveEmail
+	if req.ReceiveEmail != nil {
+		receiveEmail = *req.ReceiveEmail
+	}
+
+	ownerID, _ := c.Locals("user_id").(string)
+	newPhone := normalizePhone(req.Phone)
+	newEmail := strings.TrimSpace(req.Email)
+	phoneChanged := newPhone != existing.Phone
+
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if phoneChanged {
+			var emCount int64
+			tx.Model(&models.PlayerEmergencyContact{}).
+				Where("household_id = ? AND contact_type = 'contact' AND contact_id = ?", householdID, contactID).
+				Count(&emCount)
+			if emCount > 0 {
+				return fiber.NewError(
+					fiber.StatusBadRequest,
+					"This contact is assigned as an emergency contact for a dependent. Update that dependent's emergency contacts before changing this phone number.",
+				)
+			}
+		}
+
+		updates := map[string]interface{}{
+			"first_name":    strings.TrimSpace(req.FirstName),
+			"last_name":     strings.TrimSpace(req.LastName),
+			"dob":           dob,
+			"gender":        gender,
+			"phone":         newPhone,
+			"email":         newEmail,
+			"receive_sms":   receiveSMS,
+			"receive_email": receiveEmail,
+			"updated_at":    time.Now(),
+		}
+		if phoneChanged {
+			updates["phone_verified"] = false
+			tx.Where("target_id = ? AND target_type = ?", contactID, "household_contact_phone").Delete(&models.ContactVerification{})
+		}
+		if err := tx.Model(&models.HouseholdContact{}).Where("id = ? AND household_id = ?", contactID, householdID).Updates(updates).Error; err != nil {
+			return err
+		}
+		if _, err := syncContactLinksTx(tx, householdID, contactID, req.PlayerIDs, req.Relationships); err != nil {
+			return err
+		}
+		return syncHouseholdContactNotifPrefsTx(tx, ownerID, contactID, newEmail, newPhone)
+	})
+	if err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var updated models.HouseholdContact
+	_ = database.DB.Where("id = ? AND household_id = ?", contactID, householdID).First(&updated)
+	var links []models.HouseholdContactPlayer
+	_ = database.DB.Where("household_contact_id = ?", contactID).Order("created_at ASC").Find(&links)
+	updated.PlayerIDs = make([]string, 0, len(links))
+	for _, l := range links {
+		updated.PlayerIDs = append(updated.PlayerIDs, l.PlayerID)
+	}
+	return c.JSON(updated)
+}
+
+func RemoveHouseholdContact(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	contactID := c.Params("contactId")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var existing models.HouseholdContact
+		if err := tx.Where("id = ? AND household_id = ?", contactID, householdID).First(&existing).Error; err != nil {
+			return fiber.NewError(fiber.StatusNotFound, "Contact not found")
+		}
+
+		var assigned []models.PlayerEmergencyContact
+		if err := tx.Where("household_id = ? AND contact_type = 'contact' AND contact_id = ?", householdID, contactID).Find(&assigned).Error; err != nil {
+			return err
+		}
+		for _, em := range assigned {
+			var totalForPlayer int64
+			tx.Model(&models.PlayerEmergencyContact{}).Where("player_id = ?", em.PlayerID).Count(&totalForPlayer)
+			if totalForPlayer <= 1 {
+				return fiber.NewError(
+					fiber.StatusBadRequest,
+					"Cannot remove this contact because they are the only emergency contact for one of your dependents. Assign another emergency contact first.",
+				)
+			}
+		}
+
+		if err := tx.Delete(&models.PlayerEmergencyContact{}, "household_id = ? AND contact_type = 'contact' AND contact_id = ?", householdID, contactID).Error; err != nil {
+			return err
+		}
+		for _, em := range assigned {
+			var remaining []models.PlayerEmergencyContact
+			if err := tx.Where("player_id = ?", em.PlayerID).Order("priority ASC").Find(&remaining).Error; err != nil {
+				return err
+			}
+			for idx, rem := range remaining {
+				if rem.Priority != idx+1 {
+					if err := tx.Model(&models.PlayerEmergencyContact{}).Where("id = ?", rem.ID).Update("priority", idx+1).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
+
+		tx.Where("target_id = ? AND target_type = ?", contactID, "household_contact_phone").Delete(&models.ContactVerification{})
+		tx.Where("target_id = ? AND target_type IN ?", contactID, []string{"contact_email", "contact_phone"}).Delete(&models.NotificationPreference{})
+		if err := tx.Delete(&models.HouseholdContactPlayer{}, "household_contact_id = ?", contactID).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(
+			&models.PersonRelationship{},
+			"household_id = ? AND ((from_type = 'contact' AND from_id = ?) OR (to_type = 'contact' AND to_id = ?))",
+			householdID, contactID, contactID,
+		).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.HouseholdContact{}, "id = ? AND household_id = ?", contactID, householdID).Error
+	})
+	if err != nil {
+		return respondFiberError(c, err)
+	}
+	return c.JSON(fiber.Map{"message": "Contact removed"})
+}
+
+func UpsertHouseholdRelationship(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var req RelationshipInput
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+
+	fromType := strings.TrimSpace(req.FromType)
+	fromID := strings.TrimSpace(req.FromID)
+	toType := strings.TrimSpace(req.ToType)
+	toID := strings.TrimSpace(req.ToID)
+
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		return upsertRelationshipTx(tx, householdID, fromType, fromID, toType, toID, req.Relationship, req.CustomLabel)
+	}); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var saved models.PersonRelationship
+	_ = database.DB.Where(
+		"household_id = ? AND from_type = ? AND from_id = ? AND to_type = ? AND to_id = ?",
+		householdID, fromType, fromID, toType, toID,
+	).First(&saved)
+	return c.Status(fiber.StatusOK).JSON(saved)
+}
+
+func RemoveHouseholdRelationship(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	relID := c.Params("relationshipId")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	res := database.DB.Delete(&models.PersonRelationship{}, "id = ? AND household_id = ?", relID, householdID)
+	if res.Error != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to remove relationship"})
+	}
+	if res.RowsAffected == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Relationship not found"})
+	}
+	return c.JSON(fiber.Map{"message": "Relationship removed"})
+}
+
+func syncPlayerEmergencyContactsTx(tx *gorm.DB, householdID, ownerID, playerID string, items []EmergencyContactInput) error {
+	if len(items) == 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "At least 1 emergency contact with a verified phone number is required")
+	}
+	if len(items) > 3 {
+		return fiber.NewError(fiber.StatusBadRequest, "A dependent can have at most 3 emergency contacts")
+	}
+
+	seen := make(map[string]struct{}, len(items))
+	rows := make([]models.PlayerEmergencyContact, 0, len(items))
+	now := time.Now()
+
+	for idx, item := range items {
+		cType := strings.TrimSpace(item.ContactType)
+		cID := strings.TrimSpace(item.ContactID)
+		if cType == "user" && cID == "" {
+			cID = ownerID
+		}
+		if cID == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "Emergency contact ID is required")
+		}
+
+		key := cType + ":" + cID
+		if _, dup := seen[key]; dup {
+			return fiber.NewError(fiber.StatusBadRequest, "Duplicate emergency contacts are not allowed for the same dependent")
+		}
+		seen[key] = struct{}{}
+
+		switch cType {
+		case "user":
+			if cID != ownerID {
+				return fiber.NewError(fiber.StatusBadRequest, "Account holder emergency contact does not belong to this household")
+			}
+			var verifiedCount int64
+			tx.Model(&models.UserPhone{}).Where("user_id = ? AND is_verified = ?", ownerID, true).Count(&verifiedCount)
+			if verifiedCount == 0 {
+				return fiber.NewError(fiber.StatusBadRequest, "Account owner must have a verified phone number to serve as an emergency contact")
+			}
+		case "contact":
+			var ct models.HouseholdContact
+			if err := tx.Where("id = ? AND household_id = ?", cID, householdID).First(&ct).Error; err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, "Emergency contact does not belong to this household")
+			}
+			if strings.TrimSpace(ct.Phone) == "" || !ct.PhoneVerified {
+				return fiber.NewError(fiber.StatusBadRequest, "Emergency contact "+ct.FirstName+" "+ct.LastName+" must have a verified phone number")
+			}
+		default:
+			return fiber.NewError(fiber.StatusBadRequest, "Invalid emergency contact type")
+		}
+
+		rows = append(rows, models.PlayerEmergencyContact{
+			ID:          uuid.New().String(),
+			HouseholdID: householdID,
+			PlayerID:    playerID,
+			ContactType: cType,
+			ContactID:   cID,
+			Priority:    idx + 1,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		})
+	}
+
+	if err := tx.Delete(&models.PlayerEmergencyContact{}, "player_id = ?", playerID).Error; err != nil {
+		return err
+	}
+	for i := range rows {
+		if err := tx.Create(&rows[i]).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func UpdatePlayerEmergencyContacts(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	playerID := c.Params("playerId")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var link models.HouseholdPlayer
+	if err := database.DB.Where("household_id = ? AND player_id = ?", householdID, playerID).First(&link).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Player not found in household"})
+	}
+
+	var hh models.Household
+	if err := database.DB.Select("id, owner_id").First(&hh, "id = ?", householdID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Household not found"})
+	}
+
+	var req struct {
+		EmergencyContacts []EmergencyContactInput `json:"emergency_contacts"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		return syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, playerID, req.EmergencyContacts)
+	}); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var saved []models.PlayerEmergencyContact
+	_ = database.DB.Where("player_id = ?", playerID).Order("priority ASC").Find(&saved)
+	return c.JSON(saved)
+}
+
+func SendHouseholdContactPhoneVerification(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	contactID := c.Params("contactId")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var contact models.HouseholdContact
+	if err := database.DB.Where("id = ? AND household_id = ?", contactID, householdID).First(&contact).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Contact not found"})
+	}
+	if strings.TrimSpace(contact.Phone) == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Add a phone number to this contact before verifying"})
+	}
+
+	otp, err := createOTP(contact.ID, "household_contact_phone")
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate verification code"})
+	}
+	if err := sendPhoneOTP(contact.Phone, otp.Code); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to send SMS verification code"})
+	}
+
+	resp := fiber.Map{"message": "Verification code sent."}
+	if isMockSMSPreviewEnabled() {
+		resp["dev_sms_code"] = otp.Code
+	}
+	return c.JSON(resp)
+}
+
+func VerifyHouseholdContactPhone(c *fiber.Ctx) error {
+	householdID := c.Params("id")
+	contactID := c.Params("contactId")
+	if err := verifyHouseholdOwner(c, householdID); err != nil {
+		return respondFiberError(c, err)
+	}
+
+	var contact models.HouseholdContact
+	if err := database.DB.Where("id = ? AND household_id = ?", contactID, householdID).First(&contact).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Contact not found"})
+	}
+
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+	code := strings.TrimSpace(req.Code)
+	if code == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Verification code is required"})
+	}
+
+	if _, ok := validateOTPWithPending(contact.ID, "household_contact_phone", code); !ok {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid or expired verification code"})
+	}
+
+	if err := database.DB.Model(&contact).Updates(map[string]interface{}{
+		"phone_verified": true,
+		"updated_at":     time.Now(),
+	}).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify phone"})
+	}
+	database.DB.Where("target_id = ? AND target_type = ?", contact.ID, "household_contact_phone").Delete(&models.ContactVerification{})
+
+	contact.PhoneVerified = true
+	return c.JSON(contact)
+}
+
+func validateGraduationYear(gradYearRaw, _ string, now time.Time) (string, error) {
+	gradStr := strings.TrimSpace(gradYearRaw)
+	if gradStr == "" {
+		return "", nil
+	}
+	if len(gradStr) != 4 {
+		return "", fmt.Errorf("Graduation year must be a 4-digit year")
+	}
+	gradYear, err := strconv.Atoi(gradStr)
+	if err != nil {
+		return "", fmt.Errorf("Graduation year must be a valid 4-digit year")
+	}
+
+	currentYear := now.Year()
+	maxYear := currentYear + 20
+	if gradYear > maxYear {
+		return "", fmt.Errorf("Graduation year cannot be more than 20 years in the future (%d)", maxYear)
+	}
+	if gradYear < 1900 {
+		return "", fmt.Errorf("Graduation year must be a valid recent or upcoming year")
+	}
+
+	return gradStr, nil
+}
+
+func validateMinimumAgeDOB(dobRaw string, minAge int, now time.Time) (string, error) {
+	dobStr := strings.TrimSpace(dobRaw)
+	if dobStr == "" {
+		return "", fmt.Errorf("Date of birth is required (contacts must be at least %d years old)", minAge)
+	}
+	dob, err := time.Parse("2006-01-02", dobStr)
+	if err != nil {
+		return "", fmt.Errorf("Date of birth must be a valid date (YYYY-MM-DD)")
+	}
+	if dob.After(now) {
+		return "", fmt.Errorf("Date of birth cannot be in the future")
+	}
+	age := now.Year() - dob.Year()
+	if now.Month() < dob.Month() || (now.Month() == dob.Month() && now.Day() < dob.Day()) {
+		age--
+	}
+	if age < minAge {
+		return "", fmt.Errorf("Contacts must be at least %d years old", minAge)
+	}
+	return dobStr, nil
 }
