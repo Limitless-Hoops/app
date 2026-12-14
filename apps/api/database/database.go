@@ -61,6 +61,11 @@ func ConnectDB() {
 		&models.ConnectedAccount{},
 		&models.OAuthState{},
 		&models.OAuthExchangeCode{},
+		&models.OAuthPendingSignup{},
+		&models.RecoveryCode{},
+		&models.RecoveryChallenge{},
+		&models.RecoveryRequest{},
+		&models.NotificationFeedState{},
 	)
 	if err != nil {
 		log.Fatal("Failed to migrate database. \n", err)

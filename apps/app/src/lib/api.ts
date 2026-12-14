@@ -69,6 +69,8 @@ export interface AuthUser {
   email: string;
   phone?: string;
   auth_method?: string;
+  session_email?: string;
+  session_phone?: string;
   first_name?: string;
   last_name?: string;
   dob?: string;
@@ -144,6 +146,7 @@ export interface HouseholdContact {
   phone_verified?: boolean;
   receive_sms?: boolean;
   receive_email?: boolean;
+  allow_recovery?: boolean;
   player_ids?: string[];
   created_at?: string;
   updated_at?: string;
@@ -331,6 +334,106 @@ export function navigateExternal(url: string): void {
   window.location.assign(url);
 }
 
+export interface PendingOAuthInfo {
+  token: string;
+  provider: string;
+  provider_label: string;
+  display_name?: string;
+  username?: string;
+  email?: string;
+  email_verified?: boolean;
+  phone?: string;
+  avatar_url?: string;
+  matched_secondary_hint?: boolean;
+}
+
+const PENDING_OAUTH_STORAGE_KEY = "lh_pending_oauth";
+
+export function savePendingOAuthLink(token: string, providerLabel: string): void {
+  try {
+    sessionStorage.setItem(PENDING_OAUTH_STORAGE_KEY, JSON.stringify({ token, providerLabel }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getPendingOAuthLink(): { token: string; providerLabel: string } | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_OAUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.token === "string" && parsed.token) {
+      return {
+        token: parsed.token,
+        providerLabel: typeof parsed.providerLabel === "string" ? parsed.providerLabel : "social",
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingOAuthLink(): void {
+  try {
+    sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function getPendingOAuth(
+  token: string,
+): Promise<{ ok: true; data: PendingOAuthInfo } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/oauth/pending?token=${encodeURIComponent(token)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || `Failed to load confirmation (${res.status})` };
+    }
+    return { ok: true, data: data as PendingOAuthInfo };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function confirmPendingOAuthCreate(
+  token: string,
+): Promise<{ ok: true; data: VerifyResult } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/oauth/pending/create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || `Account creation failed (${res.status})` };
+    }
+    return { ok: true, data: data as VerifyResult };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function confirmPendingOAuthLink(
+  token: string,
+): Promise<{ ok: true; link_code?: string; provider?: string } | { ok: false; error: string }> {
+  try {
+    const res = await apiFetch("/api/auth/oauth/pending/link", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || `Account linking failed (${res.status})` };
+    }
+    return { ok: true, link_code: data.link_code, provider: data.provider };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
 export async function exchangeOAuthCode(
   code: string,
 ): Promise<{ ok: true; data: VerifyResult } | { ok: false; error: string }> {
@@ -464,4 +567,263 @@ export async function apiFetch(
     }
   }
   return res;
+}
+
+// ── Account Recovery (Tier 1, Tier 2, Tier 3 & Completion) ────────────────────
+
+export interface RecoveryCodesStatus {
+  remaining_count: number;
+  total_count: number;
+  generated_at?: string | null;
+}
+
+export interface RecoveryOption {
+  channel_type: "user_email" | "user_phone" | "household_contact_email" | "household_contact_phone";
+  channel_id: string;
+  channel: "email" | "sms";
+  masked_target: string;
+  label: string;
+}
+
+export async function fetchRecoveryCodesStatus(): Promise<RecoveryCodesStatus> {
+  const res = await apiFetch("/api/users/me/recovery-codes");
+  if (!res.ok) return { remaining_count: 0, total_count: 0, generated_at: null };
+  return res.json();
+}
+
+export async function regenerateRecoveryCodes(): Promise<
+  | { ok: true; codes: string[]; total_count: number; remaining_count: number; generated_at: string }
+  | { ok: false; error: string }
+> {
+  try {
+    const res = await apiFetch("/api/users/me/recovery-codes/regenerate", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Failed to generate recovery codes" };
+    }
+    return {
+      ok: true,
+      codes: Array.isArray(data.codes) ? data.codes : [],
+      total_count: data.total_count ?? 8,
+      remaining_count: data.remaining_count ?? 8,
+      generated_at: data.generated_at,
+    };
+  } catch {
+    return { ok: false, error: "Network error. Please try again." };
+  }
+}
+
+export async function lookupRecoveryOptions(
+  identifier: string,
+): Promise<{ ok: true; options: RecoveryOption[]; message: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/recovery/backup/options`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Lookup failed" };
+    }
+    return {
+      ok: true,
+      options: Array.isArray(data.options) ? data.options : [],
+      message: data.message || "",
+    };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function startBackupRecovery(payload: {
+  identifier: string;
+  channel_type: string;
+  channel_id: string;
+}): Promise<{ ok: true; challenge_id: string; channel: "email" | "sms"; dev_sms_code?: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/recovery/backup/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Could not send recovery code" };
+    }
+    return { ok: true, challenge_id: data.challenge_id, channel: data.channel, dev_sms_code: data.dev_sms_code };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function verifyBackupRecovery(payload: {
+  challenge_id: string;
+  code: string;
+  owner_dob: string;
+}): Promise<{ ok: true; data: VerifyResult } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/recovery/backup/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Verification failed" };
+    }
+    return { ok: true, data: data as VerifyResult };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function verifyRecoveryCode(payload: {
+  identifier: string;
+  recovery_code: string;
+}): Promise<{ ok: true; data: VerifyResult } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/recovery/code/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Invalid recovery code" };
+    }
+    return { ok: true, data: data as VerifyResult };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function submitRecoveryRequest(payload: {
+  claimed_name: string;
+  old_identifier: string;
+  new_email: string;
+  contact_phone?: string;
+  owner_dob_claim?: string;
+  dependent_details?: string;
+  notes?: string;
+}): Promise<{ ok: true; ticket_id: string; message: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/recovery/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Failed to submit recovery request" };
+    }
+    return { ok: true, ticket_id: data.ticket_id, message: data.message };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function redeemRecoveryToken(
+  token: string,
+): Promise<{ ok: true; data: VerifyResult } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/recovery/token/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Invalid or expired recovery link" };
+    }
+    return { ok: true, data: data as VerifyResult };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+export async function completeAccountRecovery(payload: {
+  promote_email_id?: string;
+  revoke_connection_ids?: string[];
+}): Promise<{ ok: true; data: VerifyResult } | { ok: false; error: string }> {
+  try {
+    const res = await apiFetch("/api/users/me/recovery/complete", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Failed to finalize recovery" };
+    }
+    return { ok: true, data: data as VerifyResult };
+  } catch {
+    return { ok: false, error: "Network error. Please check your connection." };
+  }
+}
+
+// ── Unified Notification Center & Account Recommendations ────────────────────
+
+export interface NotificationCenterItem {
+  id: string;
+  category: string;
+  category_label: string;
+  priority: "high" | "medium" | "low";
+  title: string;
+  summary: string;
+  why: string;
+  action_label: string;
+  action_href: string;
+  tab_id?: string;
+  setting_id?: string;
+  dismissible: boolean;
+  read: boolean;
+  dismissed: boolean;
+  created_at?: string;
+}
+
+export interface NotificationCenterResponse {
+  items: NotificationCenterItem[];
+  unread_count: number;
+  account_recommendations_count: number;
+  dismissed_count: number;
+}
+
+export async function fetchNotificationCenter(includeDismissed = false): Promise<NotificationCenterResponse> {
+  const res = await apiFetch(
+    `/api/users/me/notifications/center${includeDismissed ? "?include_dismissed=true" : ""}`,
+  );
+  if (!res.ok) {
+    return {
+      items: [],
+      unread_count: 0,
+      account_recommendations_count: 0,
+      dismissed_count: 0,
+    };
+  }
+  return res.json();
+}
+
+export async function markNotificationCenterRead(id: string): Promise<void> {
+  await apiFetch(`/api/users/me/notifications/center/${encodeURIComponent(id)}/read`, {
+    method: "POST",
+  });
+}
+
+export async function markAllNotificationCenterRead(): Promise<void> {
+  await apiFetch("/api/users/me/notifications/center/read-all", {
+    method: "POST",
+  });
+}
+
+export async function dismissNotificationCenterItem(id: string): Promise<boolean> {
+  const res = await apiFetch(`/api/users/me/notifications/center/${encodeURIComponent(id)}/dismiss`, {
+    method: "POST",
+  });
+  return res.ok;
+}
+
+export async function restoreNotificationCenterItems(): Promise<void> {
+  await apiFetch("/api/users/me/notifications/center/restore", {
+    method: "POST",
+  });
 }

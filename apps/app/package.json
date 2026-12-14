@@ -5,12 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node scripts/generate-settings-index.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@lh/ui": "npm:@limitless-hoops/ui@^0.2.0",
+    "@lh/ui": "npm:@limitless-hoops/ui@^0.3.0",
     "dotenv": "^18.0.10",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

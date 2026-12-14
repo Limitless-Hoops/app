@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -196,6 +197,49 @@ func GenerateRefreshToken() (rawToken string, tokenHash string) {
 func HashToken(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
+}
+
+// recoveryAlphabet omits visually ambiguous characters (0/O, 1/I/L).
+const recoveryAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+// NormalizeRecoveryCode uppercases a user-entered recovery code and strips
+// hyphens and whitespace so XXXX-XXXX and xxxxxxxx hash identically.
+func NormalizeRecoveryCode(raw string) string {
+	cleaned := strings.ToUpper(strings.TrimSpace(raw))
+	var b strings.Builder
+	for i := 0; i < len(cleaned); i++ {
+		ch := cleaned[i]
+		if ch == '-' || ch == ' ' || ch == '\t' {
+			continue
+		}
+		b.WriteByte(ch)
+	}
+	return b.String()
+}
+
+// GenerateRecoveryCodes returns count formatted single-use recovery codes
+// (XXXX-XXXX) along with their SHA-256 hashes (of the normalized code).
+func GenerateRecoveryCodes(count int) (plain []string, hashes []string) {
+	if count <= 0 {
+		return nil, nil
+	}
+	plain = make([]string, 0, count)
+	hashes = make([]string, 0, count)
+	buf := make([]byte, 8)
+	n := byte(len(recoveryAlphabet))
+	for i := 0; i < count; i++ {
+		if _, err := rand.Read(buf); err != nil {
+			panic(fmt.Sprintf("auth: recovery code entropy failure: %v", err))
+		}
+		var raw [8]byte
+		for j := 0; j < 8; j++ {
+			raw[j] = recoveryAlphabet[int(buf[j])%int(n)]
+		}
+		formatted := string(raw[:4]) + "-" + string(raw[4:])
+		plain = append(plain, formatted)
+		hashes = append(hashes, HashToken(NormalizeRecoveryCode(formatted)))
+	}
+	return plain, hashes
 }
 
 // RefreshTokenTTL exposes the refresh lifetime for callers that persist it.

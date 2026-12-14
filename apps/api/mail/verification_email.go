@@ -17,9 +17,10 @@ const logoContentID = "lh-logo"
 type VerificationPurpose string
 
 const (
-	PurposeLogin         VerificationPurpose = "login"
-	PurposeOnboarding    VerificationPurpose = "onboarding"
-	PurposeContactVerify VerificationPurpose = "contact_verify"
+	PurposeLogin          VerificationPurpose = "login"
+	PurposeOnboarding     VerificationPurpose = "onboarding"
+	PurposeContactVerify  VerificationPurpose = "contact_verify"
+	PurposeRecoveryBackup VerificationPurpose = "recovery_backup"
 )
 
 // VerificationEmailData holds personalization fields for a verification email.
@@ -54,6 +55,14 @@ func copyForPurpose(p VerificationPurpose) emailCopy {
 			Badge:    "EMAIL VERIFICATION",
 			Headline: "Confirm Your Parent Email",
 			Lead:     "You're one step away from finishing your household setup. Enter this code to verify your email address for receipts and alerts.",
+			CTALabel: "",
+		}
+	case PurposeRecoveryBackup:
+		return emailCopy{
+			Subject:  "Limitless Hoops Account Recovery Code",
+			Badge:    "ACCOUNT RECOVERY",
+			Headline: "Verify Backup Recovery Channel",
+			Lead:     "Someone initiated account recovery using this verified backup channel. Share or enter this 6-digit code along with the account owner's date of birth to continue.",
 			CTALabel: "",
 		}
 	default:

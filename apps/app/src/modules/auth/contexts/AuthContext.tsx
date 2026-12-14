@@ -22,6 +22,8 @@ function normalizeUser(
   raw: RawUser,
   connections: ConnectedAccount[] = [],
   authMethod?: string,
+  sessionEmail?: string,
+  sessionPhone?: string,
 ): AuthUser {
   const emails: AuthUserContact[] = raw?.emails ?? [];
   const phones: AuthUserContact[] = raw?.phones ?? [];
@@ -34,6 +36,8 @@ function normalizeUser(
     email: primaryEmail,
     phone: primaryPhone,
     auth_method: authMethod,
+    session_email: sessionEmail || primaryEmail,
+    session_phone: sessionPhone || primaryPhone,
     first_name: raw?.first_name,
     last_name: raw?.last_name,
     dob: raw?.dob,
@@ -99,6 +103,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           data.user,
           Array.isArray(data.connections) ? data.connections : [],
           typeof data.auth_method === "string" ? data.auth_method : undefined,
+          typeof data.session_email === "string" ? data.session_email : undefined,
+          typeof data.session_phone === "string" ? data.session_phone : undefined,
         ),
       };
       setSession(next);

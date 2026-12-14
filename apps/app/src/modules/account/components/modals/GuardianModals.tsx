@@ -62,6 +62,7 @@ function GuardianFormModal({
   const [email, setEmail] = useState(contact?.email || "");
   const [receiveSMS, setReceiveSMS] = useState<boolean>(contact?.receive_sms ?? true);
   const [receiveEmail, setReceiveEmail] = useState<boolean>(contact?.receive_email ?? true);
+  const [allowRecovery, setAllowRecovery] = useState<boolean>(contact?.allow_recovery ?? false);
   const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>(
     contact?.player_ids || [],
   );
@@ -123,6 +124,7 @@ function GuardianFormModal({
           email: email.trim(),
           receive_sms: receiveSMS,
           receive_email: receiveEmail,
+          allow_recovery: allowRecovery,
           player_ids: selectedPlayerIds,
           relationships: relationships.map((r) => ({
             from_type: "contact",
@@ -291,6 +293,26 @@ function GuardianFormModal({
               })}
             </div>
           )}
+
+          <div className="pt-2 border-t border-white/[0.06]">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowRecovery}
+                onChange={(e) => setAllowRecovery(e.target.checked)}
+                className="mt-0.5 accent-(--lh-accent)"
+              />
+              <div>
+                <p className="text-xs font-medium text-zinc-200">
+                  Allow this contact to help recover my account
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  If you lose access to all sign-in methods, a recovery code can be sent to their saved email or verified
+                  phone (still requires your date of birth).
+                </p>
+              </div>
+            </label>
+          </div>
         </div>
 
         <CollapsibleSection

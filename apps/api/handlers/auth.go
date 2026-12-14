@@ -315,23 +315,30 @@ func VerifyAuthOTP(c *fiber.Ctx) error {
 	}
 
 	_ = database.DB.Preload("Emails").Preload("Phones").First(&user, "id = ?", user.ID)
-	primaryEmail := primaryEmailForUser(user.ID)
-	primaryPhone := primaryPhoneForUser(user.ID)
+	sessionEmail := primaryEmailForUser(user.ID)
+	sessionPhone := primaryPhoneForUser(user.ID)
+	if authMethod == "phone" && identifier != "" {
+		sessionPhone = identifier
+	} else if authMethod == "email" && identifier != "" {
+		sessionEmail = identifier
+	}
 
-	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, primaryEmail, primaryPhone, authMethod, "manual")
+	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, sessionEmail, sessionPhone, authMethod, "manual")
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
 	}
 
 	rawRefresh, refreshHash := auth.GenerateRefreshToken()
 	rt := models.RefreshToken{
-		ID:         uuid.New().String(),
-		UserID:     user.ID,
-		TokenHash:  refreshHash,
-		AuthMethod: authMethod,
-		Provider:   "manual",
-		ExpiresAt:  time.Now().Add(auth.RefreshTokenTTL()),
-		CreatedAt:  time.Now(),
+		ID:           uuid.New().String(),
+		UserID:       user.ID,
+		TokenHash:    refreshHash,
+		AuthMethod:   authMethod,
+		Provider:     "manual",
+		SessionEmail: sessionEmail,
+		SessionPhone: sessionPhone,
+		ExpiresAt:    time.Now().Add(auth.RefreshTokenTTL()),
+		CreatedAt:    time.Now(),
 	}
 	if err := database.DB.Create(&rt).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not sign you in"})
@@ -346,6 +353,8 @@ func VerifyAuthOTP(c *fiber.Ctx) error {
 		"user":          user,
 		"household":     household,
 		"auth_method":   authMethod,
+		"session_email": sessionEmail,
+		"session_phone": sessionPhone,
 	})
 }
 
@@ -379,8 +388,14 @@ func RefreshToken(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Account no longer exists"})
 	}
 
-	email := primaryEmailForUser(user.ID)
-	phone := primaryPhoneForUser(user.ID)
+	email := rt.SessionEmail
+	if email == "" {
+		email = primaryEmailForUser(user.ID)
+	}
+	phone := rt.SessionPhone
+	if phone == "" {
+		phone = primaryPhoneForUser(user.ID)
+	}
 	authMethod := rt.AuthMethod
 	if authMethod == "" {
 		authMethod = "email"
@@ -426,10 +441,12 @@ func GetMe(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
 	}
 	return c.JSON(fiber.Map{
-		"user":        user,
-		"household":   loadHouseholdForUser(userID),
-		"connections": loadConnectionsForUser(userID),
-		"auth_method": c.Locals("auth_method"),
+		"user":          user,
+		"household":     loadHouseholdForUser(userID),
+		"connections":   loadConnectionsForUser(userID),
+		"auth_method":   c.Locals("auth_method"),
+		"session_email": c.Locals("email"),
+		"session_phone": c.Locals("phone"),
 	})
 }
 

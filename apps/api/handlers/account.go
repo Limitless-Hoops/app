@@ -1209,6 +1209,7 @@ type HouseholdContactRequest struct {
 	Email         string               `json:"email"`
 	ReceiveSMS    *bool                `json:"receive_sms"`
 	ReceiveEmail  *bool                `json:"receive_email"`
+	AllowRecovery *bool                `json:"allow_recovery"`
 	PlayerIDs     *[]string            `json:"player_ids"`
 	Relationships *[]RelationshipInput `json:"relationships"`
 }
@@ -1527,22 +1528,27 @@ func AddHouseholdContact(c *fiber.Ctx) error {
 	if req.ReceiveEmail != nil {
 		receiveEmail = *req.ReceiveEmail
 	}
+	allowRecovery := false
+	if req.AllowRecovery != nil {
+		allowRecovery = *req.AllowRecovery
+	}
 
 	now := time.Now()
 	contact := models.HouseholdContact{
-		ID:           uuid.New().String(),
-		HouseholdID:  householdID,
-		FirstName:    strings.TrimSpace(req.FirstName),
-		LastName:     strings.TrimSpace(req.LastName),
-		DOB:          dob,
-		Gender:       gender,
-		Phone:        normalizePhone(req.Phone),
-		Email:        strings.TrimSpace(req.Email),
-		ReceiveSMS:   receiveSMS,
-		ReceiveEmail: receiveEmail,
-		PlayerIDs:    []string{},
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		ID:            uuid.New().String(),
+		HouseholdID:   householdID,
+		FirstName:     strings.TrimSpace(req.FirstName),
+		LastName:      strings.TrimSpace(req.LastName),
+		DOB:           dob,
+		Gender:        gender,
+		Phone:         normalizePhone(req.Phone),
+		Email:         strings.TrimSpace(req.Email),
+		ReceiveSMS:    receiveSMS,
+		ReceiveEmail:  receiveEmail,
+		AllowRecovery: allowRecovery,
+		PlayerIDs:     []string{},
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
@@ -1600,6 +1606,10 @@ func UpdateHouseholdContact(c *fiber.Ctx) error {
 	if req.ReceiveEmail != nil {
 		receiveEmail = *req.ReceiveEmail
 	}
+	allowRecovery := existing.AllowRecovery
+	if req.AllowRecovery != nil {
+		allowRecovery = *req.AllowRecovery
+	}
 
 	ownerID, _ := c.Locals("user_id").(string)
 	newPhone := normalizePhone(req.Phone)
@@ -1621,15 +1631,16 @@ func UpdateHouseholdContact(c *fiber.Ctx) error {
 		}
 
 		updates := map[string]interface{}{
-			"first_name":    strings.TrimSpace(req.FirstName),
-			"last_name":     strings.TrimSpace(req.LastName),
-			"dob":           dob,
-			"gender":        gender,
-			"phone":         newPhone,
-			"email":         newEmail,
-			"receive_sms":   receiveSMS,
-			"receive_email": receiveEmail,
-			"updated_at":    time.Now(),
+			"first_name":     strings.TrimSpace(req.FirstName),
+			"last_name":      strings.TrimSpace(req.LastName),
+			"dob":            dob,
+			"gender":         gender,
+			"phone":          newPhone,
+			"email":          newEmail,
+			"receive_sms":    receiveSMS,
+			"receive_email":  receiveEmail,
+			"allow_recovery": allowRecovery,
+			"updated_at":     time.Now(),
 		}
 		if phoneChanged {
 			updates["phone_verified"] = false

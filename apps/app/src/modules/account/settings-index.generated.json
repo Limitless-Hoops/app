@@ -1,0 +1,507 @@
+[
+  {
+    "id": "personal-info",
+    "tabId": "personal",
+    "tabLabel": "Personal Information",
+    "title": "Personal Information",
+    "description": "Open the Personal Information settings tab",
+    "kind": "tab",
+    "targetSelector": "[role=\"tab\"]",
+    "matchText": "Personal Information",
+    "keywords": [
+      "personal",
+      "profile",
+      "identity",
+      "bio",
+      "name"
+    ],
+    "targetId": "personal-info"
+  },
+  {
+    "id": "personal-info",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "Login & Security",
+    "description": "Open the Login & Security settings tab",
+    "kind": "tab",
+    "targetSelector": "[role=\"tab\"]",
+    "matchText": "Login & Security",
+    "keywords": [
+      "security"
+    ],
+    "targetId": "personal-info"
+  },
+  {
+    "id": "tab-household",
+    "tabId": "household",
+    "tabLabel": "Household & Contacts",
+    "title": "Household & Contacts",
+    "description": "Open the Household & Contacts settings tab",
+    "kind": "tab",
+    "targetSelector": "[role=\"tab\"]",
+    "matchText": "Household & Contacts",
+    "keywords": [
+      "household"
+    ]
+  },
+  {
+    "id": "tab-notifications",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Notifications",
+    "description": "Open the Notifications settings tab",
+    "kind": "tab",
+    "targetSelector": "[role=\"tab\"]",
+    "matchText": "Notifications",
+    "keywords": [
+      "notifications"
+    ]
+  },
+  {
+    "id": "personal-info",
+    "tabId": "billing",
+    "tabLabel": "Subscription & Billing",
+    "title": "Subscription & Billing",
+    "description": "Open the Subscription & Billing settings tab",
+    "kind": "tab",
+    "targetSelector": "[role=\"tab\"]",
+    "matchText": "Subscription & Billing",
+    "keywords": [
+      "billing",
+      "plan",
+      "membership",
+      "stripe",
+      "credit card",
+      "payment method",
+      "invoices",
+      "receipts",
+      "cancel subscription",
+      "upgrade"
+    ],
+    "targetId": "personal-info"
+  },
+  {
+    "id": "tab-advanced",
+    "tabId": "advanced",
+    "tabLabel": "Advanced",
+    "title": "Advanced",
+    "description": "Open the Advanced settings tab",
+    "kind": "tab",
+    "targetSelector": "[role=\"tab\"]",
+    "matchText": "Advanced",
+    "keywords": [
+      "advanced"
+    ]
+  },
+  {
+    "id": "field-personal-first-name",
+    "tabId": "personal",
+    "tabLabel": "Personal Information",
+    "title": "First Name",
+    "description": "Personal Information setting",
+    "kind": "control",
+    "targetId": "personal-info",
+    "matchText": "First Name",
+    "keywords": [
+      "given name",
+      "legal name"
+    ]
+  },
+  {
+    "id": "field-personal-last-name",
+    "tabId": "personal",
+    "tabLabel": "Personal Information",
+    "title": "Last Name",
+    "description": "Personal Information setting",
+    "kind": "control",
+    "targetId": "personal-info",
+    "matchText": "Last Name",
+    "keywords": [
+      "family name",
+      "surname"
+    ]
+  },
+  {
+    "id": "field-personal-date-of-birth",
+    "tabId": "personal",
+    "tabLabel": "Personal Information",
+    "title": "Date of Birth",
+    "description": "Used to verify you are 18 or older to manage your dependents.",
+    "kind": "control",
+    "targetId": "personal-info",
+    "matchText": "Date of Birth",
+    "keywords": [
+      "dob",
+      "birthday",
+      "age",
+      "birth date"
+    ]
+  },
+  {
+    "id": "field-personal-gender",
+    "tabId": "personal",
+    "tabLabel": "Personal Information",
+    "title": "Gender",
+    "description": "Personal Information setting",
+    "kind": "control",
+    "targetId": "personal-info",
+    "matchText": "Gender",
+    "keywords": [
+      "sex",
+      "male",
+      "female"
+    ]
+  },
+  {
+    "id": "setting-security-email-addresses",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "Email Addresses",
+    "description": "Your primary email is your core sign-in address. Secondary emails are for additional notifications and cannot be used to log in to this account.",
+    "kind": "section",
+    "targetId": "emails",
+    "matchText": "Email Addresses",
+    "keywords": [
+      "email",
+      "primary email",
+      "secondary email",
+      "login email"
+    ]
+  },
+  {
+    "id": "field-security-new-email-address",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "New Email Address",
+    "description": "Login & Security setting",
+    "kind": "control",
+    "targetId": "emails",
+    "matchText": "New Email Address",
+    "keywords": [
+      "add email",
+      "secondary email"
+    ]
+  },
+  {
+    "id": "setting-security-phone-numbers",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "Phone Numbers",
+    "description": "Your primary phone is kept on file for account security. Secondary phone numbers receive notifications only and cannot be used to sign in.",
+    "kind": "section",
+    "targetId": "phones",
+    "matchText": "Phone Numbers",
+    "keywords": [
+      "phone",
+      "sms",
+      "text",
+      "mobile",
+      "cell"
+    ]
+  },
+  {
+    "id": "field-security-new-phone-number",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "New Phone Number",
+    "description": "Login & Security setting",
+    "kind": "control",
+    "targetId": "phones",
+    "matchText": "New Phone Number",
+    "keywords": [
+      "add phone",
+      "mobile number"
+    ]
+  },
+  {
+    "id": "setting-security-linked-accounts",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "Linked Accounts",
+    "description": "Connect any number of social and email providers for quick sign-in and future sharing integrations. Your primary email and phone keep your account accessible, so linked providers can always be disconnected. Note: Each external account can only be linked to one Limitless Hoops account at a time. When connecting an account that has an email or phone you haven&apos;t saved yet, we will ask if you want to add it as a secondary contact.",
+    "kind": "section",
+    "targetId": "connections",
+    "matchText": "Linked Accounts",
+    "keywords": [
+      "oauth",
+      "social login",
+      "connect account",
+      "unlink",
+      "sso"
+    ]
+  },
+  {
+    "id": "item-security-facebook",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "Facebook",
+    "description": "Connect or manage Facebook sign-in & sharing",
+    "kind": "option",
+    "targetId": "connections",
+    "matchText": "Facebook",
+    "keywords": [
+      "meta",
+      "oauth",
+      "social sign in"
+    ]
+  },
+  {
+    "id": "item-security-x",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "X",
+    "description": "Connect or manage X sign-in & sharing",
+    "kind": "option",
+    "targetId": "connections",
+    "matchText": "X",
+    "keywords": [
+      "twitter",
+      "oauth",
+      "social sign in"
+    ]
+  },
+  {
+    "id": "item-security-apple",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "Apple",
+    "description": "Connect or manage Apple sign-in & sharing",
+    "kind": "option",
+    "targetId": "connections",
+    "matchText": "Apple",
+    "keywords": [
+      "icloud",
+      "sign in with apple",
+      "oauth"
+    ]
+  },
+  {
+    "id": "item-security-google",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "Google",
+    "description": "Connect or manage Google sign-in & sharing",
+    "kind": "option",
+    "targetId": "connections",
+    "matchText": "Google",
+    "keywords": [
+      "gmail",
+      "oauth",
+      "social sign in"
+    ]
+  },
+  {
+    "id": "setting-security-emergency-recovery-codes",
+    "tabId": "security",
+    "tabLabel": "Login & Security",
+    "title": "Emergency Recovery Codes",
+    "description": "Single-use backup codes that restore account access if you lose all emails, phones, and linked social logins.",
+    "kind": "section",
+    "targetId": "recovery-codes",
+    "matchText": "Emergency Recovery Codes",
+    "keywords": [
+      "recovery codes",
+      "backup codes",
+      "2fa",
+      "two factor",
+      "lost access",
+      "lockout",
+      "printable codes"
+    ]
+  },
+  {
+    "id": "household-contacts",
+    "tabId": "household",
+    "tabLabel": "Household & Contacts",
+    "title": "Notification Contacts",
+    "description": "",
+    "kind": "section",
+    "targetId": "household-contacts",
+    "matchText": "Notification Contacts",
+    "keywords": [
+      "household alerts",
+      "guardian notifications"
+    ]
+  },
+  {
+    "id": "dependents",
+    "tabId": "household",
+    "tabLabel": "Household & Contacts",
+    "title": "Dependents",
+    "description": "Manage the players in your household.",
+    "kind": "section",
+    "targetId": "dependents",
+    "matchText": "Dependents",
+    "keywords": [
+      "kids",
+      "children",
+      "players",
+      "athletes",
+      "youth",
+      "graduation year",
+      "emergency contact"
+    ]
+  },
+  {
+    "id": "notifications-owner",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "My Notification Preferences",
+    "description": "Choose which notifications each of your verified emails and phone numbers receives.",
+    "kind": "section",
+    "targetId": "notifications-owner",
+    "matchText": "My Notification Preferences",
+    "keywords": [
+      "alerts",
+      "email preferences",
+      "sms preferences",
+      "billing alerts",
+      "event alerts",
+      "announcements",
+      "security alerts"
+    ]
+  },
+  {
+    "id": "item-notifications-billing-notifications",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Billing Notifications",
+    "description": "Billing alerts for your emails and phones",
+    "kind": "option",
+    "targetId": "notifications-owner",
+    "matchText": "Billing",
+    "keywords": []
+  },
+  {
+    "id": "item-notifications-events-notifications",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Events Notifications",
+    "description": "Events alerts for your emails and phones",
+    "kind": "option",
+    "targetId": "notifications-owner",
+    "matchText": "Events",
+    "keywords": []
+  },
+  {
+    "id": "item-notifications-announcements-notifications",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Announcements Notifications",
+    "description": "Announcements alerts for your emails and phones",
+    "kind": "option",
+    "targetId": "notifications-owner",
+    "matchText": "Announcements",
+    "keywords": []
+  },
+  {
+    "id": "item-notifications-security-notifications",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Security Notifications",
+    "description": "Security alerts for your emails and phones",
+    "kind": "option",
+    "targetId": "notifications-owner",
+    "matchText": "Security",
+    "keywords": []
+  },
+  {
+    "id": "notifications-contacts",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Household Contacts",
+    "description": "Choose which billing, events, and announcement notifications each household contact&apos;s email and phone receive.",
+    "kind": "section",
+    "targetId": "notifications-contacts",
+    "matchText": "Household Contacts",
+    "keywords": [
+      "adults",
+      "guardians",
+      "parents",
+      "spouse",
+      "emergency contacts",
+      "recovery contact",
+      "allow recovery"
+    ]
+  },
+  {
+    "id": "item-notifications-billing-household-alerts",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Billing Household Alerts",
+    "description": "Billing alerts for household contacts",
+    "kind": "option",
+    "targetId": "notifications-contacts",
+    "matchText": "Billing",
+    "keywords": []
+  },
+  {
+    "id": "item-notifications-events-household-alerts",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Events Household Alerts",
+    "description": "Events alerts for household contacts",
+    "kind": "option",
+    "targetId": "notifications-contacts",
+    "matchText": "Events",
+    "keywords": []
+  },
+  {
+    "id": "item-notifications-announcements-household-alerts",
+    "tabId": "notifications",
+    "tabLabel": "Notifications",
+    "title": "Announcements Household Alerts",
+    "description": "Announcements alerts for household contacts",
+    "kind": "option",
+    "targetId": "notifications-contacts",
+    "matchText": "Announcements",
+    "keywords": []
+  },
+  {
+    "id": "setting-billing-current-plan",
+    "tabId": "billing",
+    "tabLabel": "Subscription & Billing",
+    "title": "Current Plan",
+    "description": "Player Roster Spot (Early Pricing)",
+    "kind": "section",
+    "targetId": "personal-info",
+    "matchText": "Current Plan",
+    "keywords": [
+      "subscription",
+      "tier",
+      "pricing",
+      "status"
+    ]
+  },
+  {
+    "id": "setting-advanced-danger-zone",
+    "tabId": "advanced",
+    "tabLabel": "Advanced",
+    "title": "Danger Zone",
+    "description": "Irreversible and destructive actions.",
+    "kind": "section",
+    "matchText": "Danger Zone",
+    "keywords": [
+      "delete account",
+      "close account",
+      "permanent deletion",
+      "erase data"
+    ]
+  },
+  {
+    "id": "setting-advanced-delete-account",
+    "tabId": "advanced",
+    "tabLabel": "Advanced",
+    "title": "Delete Account",
+    "description": "This action will permanently delete your account and archive all dependent data. You will immediately lose access to the platform.",
+    "kind": "section",
+    "targetId": "advanced-danger",
+    "matchText": "Delete Account",
+    "keywords": [
+      "remove account",
+      "close account",
+      "deactivate",
+      "erase account"
+    ]
+  }
+]

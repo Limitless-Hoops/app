@@ -79,6 +79,7 @@ type HouseholdContact struct {
 	Email         string    `gorm:"type:varchar(255)" json:"email"`
 	ReceiveSMS    bool      `gorm:"default:true" json:"receive_sms"`
 	ReceiveEmail  bool      `gorm:"default:true" json:"receive_email"`
+	AllowRecovery bool      `gorm:"default:false" json:"allow_recovery"`
 	PlayerIDs     []string  `gorm:"-" json:"player_ids"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`

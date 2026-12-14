@@ -113,3 +113,29 @@ type OAuthExchangeCode struct {
 	Consumed               bool      `gorm:"default:false" json:"consumed"`
 	CreatedAt              time.Time `json:"created_at"`
 }
+
+// OAuthPendingSignup holds an unlinked OAuth login profile for 10 minutes
+// until the user explicitly chooses to create a new Limitless Hoops account
+// or sign in to an existing account to link it.
+type OAuthPendingSignup struct {
+	Token                string     `gorm:"primaryKey;type:varchar(128)" json:"token"`
+	Provider             string     `gorm:"type:varchar(50)" json:"provider"`
+	ProviderUserID       string     `gorm:"type:varchar(255)" json:"provider_user_id"`
+	Email                string     `gorm:"type:varchar(255)" json:"email"`
+	EmailVerified        bool       `gorm:"default:false" json:"email_verified"`
+	Phone                string     `gorm:"type:varchar(255)" json:"phone"`
+	FirstName            string     `gorm:"type:varchar(255)" json:"first_name"`
+	LastName             string     `gorm:"type:varchar(255)" json:"last_name"`
+	DisplayName          string     `gorm:"type:varchar(255)" json:"display_name"`
+	Username             string     `gorm:"type:varchar(255)" json:"username"`
+	AvatarURL            string     `gorm:"type:text" json:"avatar_url"`
+	Scopes               string     `gorm:"type:text" json:"scopes"`
+	Capabilities         string     `gorm:"type:text" json:"capabilities"`
+	AccessTokenEnc       string     `gorm:"type:text" json:"-"`
+	RefreshTokenEnc      string     `gorm:"type:text" json:"-"`
+	TokenExpiresAt       *time.Time `json:"token_expires_at,omitempty"`
+	MatchedSecondaryHint bool       `gorm:"default:false" json:"matched_secondary_hint"`
+	ExpiresAt            time.Time  `json:"expires_at"`
+	Consumed             bool       `gorm:"default:false" json:"consumed"`
+	CreatedAt            time.Time  `json:"created_at"`
+}

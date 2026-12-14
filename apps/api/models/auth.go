@@ -22,12 +22,14 @@ type AuthOTP struct {
 // not expose usable tokens. Logout marks Revoked; /auth/refresh rejects
 // revoked or expired tokens.
 type RefreshToken struct {
-	ID         string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
-	UserID     string    `gorm:"type:varchar(255);index" json:"user_id"`
-	TokenHash  string    `gorm:"type:varchar(255);uniqueIndex" json:"-"`
-	AuthMethod string    `gorm:"type:varchar(50);default:'email'" json:"auth_method"`
-	Provider   string    `gorm:"type:varchar(50);default:'manual'" json:"provider"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	Revoked    bool      `gorm:"default:false" json:"revoked"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID           string    `gorm:"primaryKey;type:varchar(255)" json:"id"`
+	UserID       string    `gorm:"type:varchar(255);index" json:"user_id"`
+	TokenHash    string    `gorm:"type:varchar(255);uniqueIndex" json:"-"`
+	AuthMethod   string    `gorm:"type:varchar(50);default:'email'" json:"auth_method"`
+	Provider     string    `gorm:"type:varchar(50);default:'manual'" json:"provider"`
+	SessionEmail string    `gorm:"type:varchar(255);default:''" json:"-"`
+	SessionPhone string    `gorm:"type:varchar(255);default:''" json:"-"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	Revoked      bool      `gorm:"default:false" json:"revoked"`
+	CreatedAt    time.Time `json:"created_at"`
 }

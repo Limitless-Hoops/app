@@ -19,6 +19,7 @@ import (
 const (
 	oauthStateTTL    = 10 * time.Minute
 	oauthExchangeTTL = 60 * time.Second
+	oauthPendingTTL  = 10 * time.Minute
 )
 
 var oauthRegistry = oauth.NewDefaultRegistry()
@@ -233,9 +234,14 @@ func OAuthCallback(c *fiber.Ctx) error {
 }
 
 func finishOAuthLogin(c *fiber.Ctx, st models.OAuthState, adapter oauth.Adapter, bundle oauth.TokenBundle, profile oauth.ProviderProfile) error {
-	user, conn, isNewUser, err := resolveOrCreateOAuthUser(adapter.ID(), st, bundle, profile)
+	user, conn, pendingToken, err := resolveOAuthLogin(adapter.ID(), st, bundle, profile)
 	if err != nil {
 		return redirectWithOAuthError(c, "/login", err.Error())
+	}
+
+	if pendingToken != "" {
+		target := fmt.Sprintf("%s/auth/callback?pending=%s", frontendBaseURL(), url.QueryEscape(pendingToken))
+		return c.Redirect(target, fiber.StatusFound)
 	}
 
 	exchangeCode, err := oauth.RandomURLToken(32)
@@ -248,7 +254,7 @@ func finishOAuthLogin(c *fiber.Ctx, st models.OAuthState, adapter oauth.Adapter,
 		Provider:     adapter.ID(),
 		Mode:         "login",
 		ConnectionID: conn.ID,
-		IsNewUser:    isNewUser,
+		IsNewUser:    false,
 		ExpiresAt:    time.Now().Add(oauthExchangeTTL),
 		CreatedAt:    time.Now(),
 	}
@@ -315,19 +321,22 @@ func oauthProviderLabel(provider string) string {
 	}
 }
 
-func resolveOrCreateOAuthUser(provider string, st models.OAuthState, bundle oauth.TokenBundle, profile oauth.ProviderProfile) (models.User, models.ConnectedAccount, bool, error) {
+// resolveOAuthLogin resolves an existing OAuth login or verified primary-email
+// match, or creates a short-lived OAuthPendingSignup token so unlinked social
+// logins never silently create duplicate accounts.
+func resolveOAuthLogin(provider string, st models.OAuthState, bundle oauth.TokenBundle, profile oauth.ProviderProfile) (models.User, models.ConnectedAccount, string, error) {
 	var user models.User
 	var conn models.ConnectedAccount
-	isNewUser := false
+	var pendingToken string
 	now := time.Now()
 
 	encAccess, err := auth.EncryptToken(bundle.AccessToken)
 	if err != nil {
-		return user, conn, false, fmt.Errorf("failed to secure OAuth token")
+		return user, conn, "", fmt.Errorf("failed to secure OAuth token")
 	}
 	encRefresh, err := auth.EncryptToken(bundle.RefreshToken)
 	if err != nil {
-		return user, conn, false, fmt.Errorf("failed to secure OAuth refresh token")
+		return user, conn, "", fmt.Errorf("failed to secure OAuth refresh token")
 	}
 
 	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
@@ -364,66 +373,209 @@ func resolveOrCreateOAuthUser(provider string, st models.OAuthState, bundle oaut
 				if err := tx.First(&user, "id = ?", primaryEmail.UserID).Error; err != nil {
 					return err
 				}
+				var revokedConn models.ConnectedAccount
+				if err := tx.Where("provider = ? AND provider_user_id = ?", provider, profile.ProviderUserID).First(&revokedConn).Error; err == nil {
+					revokedConn.UserID = user.ID
+					if err := updateConnectedAccountTokens(tx, &revokedConn, st, bundle, profile, encAccess, encRefresh, now); err != nil {
+						return err
+					}
+					conn = revokedConn
+					return nil
+				}
 				conn = buildNewConnectedAccount(user.ID, provider, st, bundle, profile, encAccess, encRefresh, now)
 				return tx.Create(&conn).Error
 			}
 		}
 
-		// 3. New account creation.
-		isNewUser = true
-		user = models.User{
-			ID:        uuid.New().String(),
-			FirstName: profile.FirstName,
-			LastName:  profile.LastName,
-			CreatedAt: now,
-			UpdatedAt: now,
-		}
-		if err := tx.Create(&user).Error; err != nil {
-			return err
-		}
-
-		if normEmail != "" {
-			// If the provider gave an email, only mark it primary if no other account
-			// already holds it as their primary email (e.g. an unverified-email provider
-			// collision falls back to collecting/verifying email at onboarding).
-			var existingPrimary models.UserEmail
-			if err := tx.Where("LOWER(email) = ? AND is_primary = ?", normEmail, true).First(&existingPrimary).Error; err != nil {
-				ue := models.UserEmail{
-					ID:             uuid.New().String(),
-					UserID:         user.ID,
-					Email:          normEmail,
-					IsPrimary:      true,
-					IsVerified:     profile.EmailVerified,
-					SourceProvider: provider,
-					CreatedAt:      now,
-				}
-				if err := tx.Create(&ue).Error; err != nil {
-					return err
-				}
-				for _, cat := range notifCategories {
-					pref := models.NotificationPreference{
-						ID:         uuid.New().String(),
-						UserID:     user.ID,
-						TargetType: "email",
-						TargetID:   ue.ID,
-						Category:   cat,
-						Enabled:    true,
-					}
-					if err := tx.Create(&pref).Error; err != nil {
-						return err
-					}
-				}
+		// 3. Unlinked OAuth login: do not silently create a new account.
+		// Check whether the verified email matches a secondary email on an
+		// existing account so the UI can guide the user to sign in & link.
+		matchedSecondaryHint := false
+		if normEmail != "" && profile.EmailVerified {
+			var secondaryEmail models.UserEmail
+			if err := tx.Where("LOWER(email) = ?", normEmail).First(&secondaryEmail).Error; err == nil {
+				matchedSecondaryHint = true
 			}
 		}
 
-		conn = buildNewConnectedAccount(user.ID, provider, st, bundle, profile, encAccess, encRefresh, now)
-		return tx.Create(&conn).Error
+		tok, tokErr := oauth.RandomURLToken(32)
+		if tokErr != nil {
+			return fmt.Errorf("failed to create pending OAuth confirmation")
+		}
+		scopes := strings.TrimSpace(bundle.Scope)
+		if scopes == "" {
+			scopes = st.RequestedScopes
+		}
+		caps := st.Capabilities
+		if caps == "" {
+			caps = oauth.CapSignIn
+		}
+		pending := models.OAuthPendingSignup{
+			Token:                tok,
+			Provider:             provider,
+			ProviderUserID:       profile.ProviderUserID,
+			Email:                normEmail,
+			EmailVerified:        profile.EmailVerified,
+			Phone:                normalizePhone(profile.Phone),
+			FirstName:            profile.FirstName,
+			LastName:             profile.LastName,
+			DisplayName:          profile.DisplayName,
+			Username:             profile.Username,
+			AvatarURL:            profile.AvatarURL,
+			Scopes:               scopes,
+			Capabilities:         caps,
+			AccessTokenEnc:       encAccess,
+			RefreshTokenEnc:      encRefresh,
+			TokenExpiresAt:       bundle.ExpiresAt,
+			MatchedSecondaryHint: matchedSecondaryHint,
+			ExpiresAt:            now.Add(oauthPendingTTL),
+			CreatedAt:            now,
+		}
+		if err := tx.Create(&pending).Error; err != nil {
+			return err
+		}
+		pendingToken = tok
+		return nil
 	})
 
 	if txErr != nil {
+		return user, conn, "", txErr
+	}
+	return user, conn, pendingToken, nil
+}
+
+func createUserFromPendingSignup(tx *gorm.DB, pending models.OAuthPendingSignup, now time.Time) (models.User, models.ConnectedAccount, error) {
+	var user models.User
+	var conn models.ConnectedAccount
+
+	// Guard against another account claiming this (provider, provider_user_id)
+	// while the confirmation screen was open.
+	var existing models.ConnectedAccount
+	if err := tx.Where("provider = ? AND provider_user_id = ? AND status != ?", pending.Provider, pending.ProviderUserID, "revoked").First(&existing).Error; err == nil {
+		return user, conn, fmt.Errorf("This %s account is already linked to a Limitless Hoops account.", oauthProviderLabel(pending.Provider))
+	}
+
+	user = models.User{
+		ID:        uuid.New().String(),
+		FirstName: pending.FirstName,
+		LastName:  pending.LastName,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := tx.Create(&user).Error; err != nil {
+		return user, conn, err
+	}
+
+	normEmail := normalizeEmail(pending.Email)
+	if normEmail != "" {
+		// Only mark primary if no other account already holds it as their primary email.
+		var existingPrimary models.UserEmail
+		if err := tx.Where("LOWER(email) = ? AND is_primary = ?", normEmail, true).First(&existingPrimary).Error; err != nil {
+			ue := models.UserEmail{
+				ID:             uuid.New().String(),
+				UserID:         user.ID,
+				Email:          normEmail,
+				IsPrimary:      true,
+				IsVerified:     pending.EmailVerified,
+				SourceProvider: pending.Provider,
+				CreatedAt:      now,
+			}
+			if err := tx.Create(&ue).Error; err != nil {
+				return user, conn, err
+			}
+			for _, cat := range notifCategories {
+				pref := models.NotificationPreference{
+					ID:         uuid.New().String(),
+					UserID:     user.ID,
+					TargetType: "email",
+					TargetID:   ue.ID,
+					Category:   cat,
+					Enabled:    true,
+				}
+				if err := tx.Create(&pref).Error; err != nil {
+					return user, conn, err
+				}
+			}
+		}
+	}
+
+	var revokedConn models.ConnectedAccount
+	if err := tx.Where("provider = ? AND provider_user_id = ?", pending.Provider, pending.ProviderUserID).First(&revokedConn).Error; err == nil {
+		revokedConn.UserID = user.ID
+		revokedConn.Email = normEmail
+		revokedConn.EmailVerified = pending.EmailVerified
+		revokedConn.Phone = pending.Phone
+		revokedConn.DisplayName = pending.DisplayName
+		revokedConn.Username = pending.Username
+		revokedConn.AvatarURL = pending.AvatarURL
+		revokedConn.CanLogin = true
+		revokedConn.Scopes = pending.Scopes
+		revokedConn.Capabilities = pending.Capabilities
+		revokedConn.AccessTokenEnc = pending.AccessTokenEnc
+		if pending.RefreshTokenEnc != "" {
+			revokedConn.RefreshTokenEnc = pending.RefreshTokenEnc
+		}
+		revokedConn.TokenExpiresAt = pending.TokenExpiresAt
+		revokedConn.Status = "active"
+		revokedConn.LastUsedAt = &now
+		revokedConn.UpdatedAt = now
+		if err := tx.Save(&revokedConn).Error; err != nil {
+			return user, conn, err
+		}
+		return user, revokedConn, nil
+	}
+
+	conn = models.ConnectedAccount{
+		ID:              uuid.New().String(),
+		UserID:          user.ID,
+		Provider:        pending.Provider,
+		ProviderUserID:  pending.ProviderUserID,
+		Email:           normEmail,
+		EmailVerified:   pending.EmailVerified,
+		Phone:           pending.Phone,
+		DisplayName:     pending.DisplayName,
+		Username:        pending.Username,
+		AvatarURL:       pending.AvatarURL,
+		CanLogin:        true,
+		Scopes:          pending.Scopes,
+		Capabilities:    pending.Capabilities,
+		AccessTokenEnc:  pending.AccessTokenEnc,
+		RefreshTokenEnc: pending.RefreshTokenEnc,
+		TokenExpiresAt:  pending.TokenExpiresAt,
+		Status:          "active",
+		LastUsedAt:      &now,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if err := tx.Create(&conn).Error; err != nil {
+		return user, conn, err
+	}
+	return user, conn, nil
+}
+
+func resolveOrCreateOAuthUser(provider string, st models.OAuthState, bundle oauth.TokenBundle, profile oauth.ProviderProfile) (models.User, models.ConnectedAccount, bool, error) {
+	user, conn, pendingToken, err := resolveOAuthLogin(provider, st, bundle, profile)
+	if err != nil || pendingToken == "" {
+		return user, conn, false, err
+	}
+
+	now := time.Now()
+	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
+		var pending models.OAuthPendingSignup
+		if err := tx.Where("token = ? AND consumed = ?", pendingToken, false).First(&pending).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&pending).UpdateColumn("consumed", true).Error; err != nil {
+			return err
+		}
+		var createErr error
+		user, conn, createErr = createUserFromPendingSignup(tx, pending, now)
+		return createErr
+	})
+	if txErr != nil {
 		return user, conn, false, txErr
 	}
-	return user, conn, isNewUser, nil
+	return user, conn, true, nil
 }
 
 func linkOAuthAccountToUser(userID, provider string, st models.OAuthState, bundle oauth.TokenBundle, profile oauth.ProviderProfile) (models.ConnectedAccount, string, bool, string, error) {
@@ -613,22 +765,28 @@ func ExchangeOAuthCode(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Account not found"})
 	}
 
+	return issueOAuthSessionResponse(c, user, rec.Provider, rec.IsNewUser)
+}
+
+func issueOAuthSessionResponse(c *fiber.Ctx, user models.User, provider string, isNewUser bool) error {
 	email := primaryEmailForUser(user.ID)
 	phone := primaryPhoneForUser(user.ID)
-	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, email, phone, rec.Provider, rec.Provider)
+	accessToken, err := auth.IssueAccessTokenForIdentity(user.ID, email, phone, provider, provider)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not issue session"})
 	}
 
 	rawRefresh, refreshHash := auth.GenerateRefreshToken()
 	rt := models.RefreshToken{
-		ID:         uuid.New().String(),
-		UserID:     user.ID,
-		TokenHash:  refreshHash,
-		AuthMethod: rec.Provider,
-		Provider:   rec.Provider,
-		ExpiresAt:  time.Now().Add(auth.RefreshTokenTTL()),
-		CreatedAt:  time.Now(),
+		ID:           uuid.New().String(),
+		UserID:       user.ID,
+		TokenHash:    refreshHash,
+		AuthMethod:   provider,
+		Provider:     provider,
+		SessionEmail: email,
+		SessionPhone: phone,
+		ExpiresAt:    time.Now().Add(auth.RefreshTokenTTL()),
+		CreatedAt:    time.Now(),
 	}
 	if err := database.DB.Create(&rt).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Could not issue session"})
@@ -639,8 +797,234 @@ func ExchangeOAuthCode(c *fiber.Ctx) error {
 		"refresh_token": rawRefresh,
 		"user":          user,
 		"household":     loadHouseholdForUser(user.ID),
-		"is_new_user":   rec.IsNewUser,
-		"auth_method":   rec.Provider,
+		"is_new_user":   isNewUser,
+		"auth_method":   provider,
+		"session_email": email,
+		"session_phone": phone,
+	})
+}
+
+// GetPendingOAuth handles GET /api/auth/oauth/pending?token=... (public).
+// Returns safe profile details for an unlinked OAuth login awaiting user
+// confirmation ("Create New Account" vs "Sign in to Existing Account & Link").
+func GetPendingOAuth(c *fiber.Ctx) error {
+	token := strings.TrimSpace(c.Query("token"))
+	if token == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "token is required"})
+	}
+
+	var pending models.OAuthPendingSignup
+	if err := database.DB.Where("token = ? AND consumed = ?", token, false).First(&pending).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Confirmation session expired or not found. Please sign in again."})
+	}
+	if time.Now().After(pending.ExpiresAt) {
+		database.DB.Model(&pending).UpdateColumn("consumed", true)
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Confirmation session expired. Please sign in again."})
+	}
+
+	return c.JSON(fiber.Map{
+		"token":                  pending.Token,
+		"provider":               pending.Provider,
+		"provider_label":         oauthProviderLabel(pending.Provider),
+		"display_name":           pending.DisplayName,
+		"username":               pending.Username,
+		"email":                  pending.Email,
+		"email_verified":         pending.EmailVerified,
+		"phone":                  pending.Phone,
+		"avatar_url":             pending.AvatarURL,
+		"matched_secondary_hint": pending.MatchedSecondaryHint,
+	})
+}
+
+// ConfirmPendingOAuthCreate handles POST /api/auth/oauth/pending/create (public).
+// Explicitly creates a new Limitless Hoops account from a pending OAuth login.
+func ConfirmPendingOAuthCreate(c *fiber.Ctx) error {
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+	token := strings.TrimSpace(req.Token)
+	if token == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "token is required"})
+	}
+
+	var pending models.OAuthPendingSignup
+	if err := database.DB.Where("token = ? AND consumed = ?", token, false).First(&pending).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Confirmation session expired or not found. Please sign in again."})
+	}
+	if time.Now().After(pending.ExpiresAt) {
+		database.DB.Model(&pending).UpdateColumn("consumed", true)
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Confirmation session expired. Please sign in again."})
+	}
+
+	var user models.User
+	now := time.Now()
+	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.OAuthPendingSignup{}).
+			Where("token = ? AND consumed = ?", token, false).
+			Update("consumed", true)
+		if res.Error != nil || res.RowsAffected == 0 {
+			return fmt.Errorf("confirmation session already used")
+		}
+		var createErr error
+		user, _, createErr = createUserFromPendingSignup(tx, pending, now)
+		return createErr
+	})
+	if txErr != nil {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": txErr.Error()})
+	}
+
+	var reloaded models.User
+	if err := database.DB.Preload("Emails").Preload("Phones").First(&reloaded, "id = ?", user.ID).Error; err == nil {
+		user = reloaded
+	}
+	return issueOAuthSessionResponse(c, user, pending.Provider, true)
+}
+
+// ConfirmPendingOAuthLink handles POST /api/auth/oauth/pending/link (protected).
+// Links a pending OAuth login to the currently authenticated Limitless Hoops
+// account after the user signs in via email/phone OTP.
+func ConfirmPendingOAuthLink(c *fiber.Ctx) error {
+	userID, err := resolveUserID(c)
+	if err != nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
+	}
+	token := strings.TrimSpace(req.Token)
+	if token == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "token is required"})
+	}
+
+	var pending models.OAuthPendingSignup
+	if err := database.DB.Where("token = ? AND consumed = ?", token, false).First(&pending).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Confirmation session expired or not found. Please try linking from Account Settings."})
+	}
+	if time.Now().After(pending.ExpiresAt) {
+		database.DB.Model(&pending).UpdateColumn("consumed", true)
+		return c.Status(fiber.StatusGone).JSON(fiber.Map{"error": "Confirmation session expired. Please try linking from Account Settings."})
+	}
+
+	var conn models.ConnectedAccount
+	var suggestedEmail string
+	var suggestedEmailVerified bool
+	var suggestedPhone string
+	now := time.Now()
+
+	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.OAuthPendingSignup{}).
+			Where("token = ? AND consumed = ?", token, false).
+			Update("consumed", true)
+		if res.Error != nil || res.RowsAffected == 0 {
+			return fmt.Errorf("confirmation session already used")
+		}
+
+		var existing models.ConnectedAccount
+		if err := tx.Where("provider = ? AND provider_user_id = ?", pending.Provider, pending.ProviderUserID).First(&existing).Error; err == nil {
+			if existing.UserID != userID && existing.Status != "revoked" {
+				return fmt.Errorf("This %s account is already linked to another Limitless Hoops account. Please unlink it from that account before linking it here.", oauthProviderLabel(pending.Provider))
+			}
+			existing.UserID = userID
+			existing.Email = firstNonEmpty(normalizeEmail(pending.Email), existing.Email)
+			existing.EmailVerified = existing.EmailVerified || pending.EmailVerified
+			existing.Phone = firstNonEmpty(normalizePhone(pending.Phone), existing.Phone)
+			existing.DisplayName = firstNonEmpty(pending.DisplayName, existing.DisplayName)
+			existing.Username = firstNonEmpty(pending.Username, existing.Username)
+			existing.AvatarURL = firstNonEmpty(pending.AvatarURL, existing.AvatarURL)
+			existing.CanLogin = true
+			existing.Scopes = mergeSpaceTokens(existing.Scopes, pending.Scopes)
+			existing.Capabilities = mergeCSVTokens(existing.Capabilities, pending.Capabilities)
+			existing.AccessTokenEnc = pending.AccessTokenEnc
+			if pending.RefreshTokenEnc != "" {
+				existing.RefreshTokenEnc = pending.RefreshTokenEnc
+			}
+			existing.TokenExpiresAt = pending.TokenExpiresAt
+			existing.Status = "active"
+			existing.LastUsedAt = &now
+			existing.UpdatedAt = now
+			if err := tx.Save(&existing).Error; err != nil {
+				return err
+			}
+			conn = existing
+		} else {
+			conn = models.ConnectedAccount{
+				ID:              uuid.New().String(),
+				UserID:          userID,
+				Provider:        pending.Provider,
+				ProviderUserID:  pending.ProviderUserID,
+				Email:           normalizeEmail(pending.Email),
+				EmailVerified:   pending.EmailVerified,
+				Phone:           normalizePhone(pending.Phone),
+				DisplayName:     pending.DisplayName,
+				Username:        pending.Username,
+				AvatarURL:       pending.AvatarURL,
+				CanLogin:        true,
+				Scopes:          pending.Scopes,
+				Capabilities:    pending.Capabilities,
+				AccessTokenEnc:  pending.AccessTokenEnc,
+				RefreshTokenEnc: pending.RefreshTokenEnc,
+				TokenExpiresAt:  pending.TokenExpiresAt,
+				Status:          "active",
+				LastUsedAt:      &now,
+				CreatedAt:       now,
+				UpdatedAt:       now,
+			}
+			if err := tx.Create(&conn).Error; err != nil {
+				return err
+			}
+		}
+
+		normEmail := normalizeEmail(pending.Email)
+		if normEmail != "" {
+			var ownEmail models.UserEmail
+			if err := tx.Where("user_id = ? AND LOWER(email) = ?", userID, normEmail).First(&ownEmail).Error; err != nil {
+				suggestedEmail = normEmail
+				suggestedEmailVerified = pending.EmailVerified
+			}
+		}
+		normPhone := normalizePhone(pending.Phone)
+		if normPhone != "" {
+			var ownPhone models.UserPhone
+			if err := tx.Where("user_id = ? AND phone = ?", userID, normPhone).First(&ownPhone).Error; err != nil {
+				suggestedPhone = normPhone
+			}
+		}
+		return nil
+	})
+	if txErr != nil {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": txErr.Error()})
+	}
+
+	linkCode, err := oauth.RandomURLToken(32)
+	if err == nil {
+		rec := models.OAuthExchangeCode{
+			Code:                   linkCode,
+			UserID:                 userID,
+			Provider:               pending.Provider,
+			Mode:                   "link",
+			ConnectionID:           conn.ID,
+			SuggestedEmail:         suggestedEmail,
+			SuggestedEmailVerified: suggestedEmailVerified,
+			SuggestedPhone:         suggestedPhone,
+			ExpiresAt:              time.Now().Add(5 * time.Minute),
+			CreatedAt:              time.Now(),
+		}
+		if err := database.DB.Create(&rec).Error; err != nil {
+			linkCode = ""
+		}
+	}
+
+	return c.JSON(fiber.Map{
+		"ok":         true,
+		"provider":   pending.Provider,
+		"connection": conn.ToSummary(),
+		"link_code":  linkCode,
 	})
 }
 

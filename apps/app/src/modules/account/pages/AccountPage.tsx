@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import DashboardLayout from "@/modules/dashboard/components/DashboardLayout";
 import {
   Alert,
+  BackButton,
   Badge,
   Button,
   Card,
@@ -12,12 +13,13 @@ import {
   FormField,
   Input,
   ListCard,
+  SearchBar,
   Skeleton,
   Switch,
   Tabs,
 } from "@lh/ui";
 import { formatPhone, GENDER_OPTIONS, normalizePhoneForAPI, isValidName, getDateOfBirthMax, isValidEmail, isValidPhone } from "@lh/ui/utils";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   API_BASE,
   apiFetch,
@@ -26,7 +28,9 @@ import {
   fetchMyConnections,
   fetchOAuthLinkResult,
   fetchOAuthProviders,
+  fetchRecoveryCodesStatus,
   navigateExternal,
+  regenerateRecoveryCodes,
   startProviderConnection,
   type ConnectedAccount,
   type Household,
@@ -35,6 +39,7 @@ import {
   type LinkResult,
   type OAuthProviderId,
   type OAuthProviderInfo,
+  type RecoveryCodesStatus,
 } from "@/lib/api";
 import {
   buildEmergencyContactCandidates,
@@ -44,6 +49,9 @@ import {
   resolveHouseholdPerson,
 } from "@/lib/relationships";
 import { useAuth } from "@/modules/auth/contexts/auth-context";
+import { useNotificationCenter } from "@/modules/notifications/notification-center-context";
+import { useAccountSettingsSearch } from "@/modules/account/hooks/useAccountSettingsSearch";
+import { AccountRecommendationsSection } from "@/modules/account/components/AccountRecommendationsSection";
 import { OAuthProviderIcon } from "@/modules/auth/components/OAuthProviderIcon";
 
 import { DisconnectSocialModal } from "@/modules/account/components/modals/DisconnectSocialModal";
@@ -55,6 +63,7 @@ import {
   RemoveGuardianModal,
   VerifyHouseholdContactPhoneModal,
 } from "@/modules/account/components/modals/GuardianModals";
+import { RecoveryCodesModal } from "@/modules/account/components/modals/RecoveryCodesModal";
 import { AddPlayerModal, EditPlayerModal, RemovePlayerModal } from "@/modules/account/components/modals/PlayerModals";
 import { DeleteAccountModal } from "@/modules/account/components/modals/DeleteAccountModal";
 import { StripeMockModal } from "@/modules/account/components/modals/StripeMockModal";
@@ -186,7 +195,7 @@ function PersonalInfoTab({ household }: { household: Household | null }) {
   };
 
   return (
-    <Card variant="glass">
+    <Card data-setting-id="personal-info" variant="glass">
       <CardContent className="p-5 space-y-5">
         <div>
           <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Personal Information</h2>
@@ -254,6 +263,7 @@ function SecurityTab({
   onClearLinkCode: () => void;
 }) {
   const { session, loadSession } = useAuth();
+  const { refreshNotifications } = useNotificationCenter();
   // Contact list state
 
   const [emails, setEmails] = useState<UserEmail[]>([]);
@@ -284,6 +294,11 @@ function SecurityTab({
   const [connectingProvider, setConnectingProvider] = useState<string | null>(null);
   const [pendingLinkResult, setPendingLinkResult] = useState<LinkResult | null>(null);
 
+  // Recovery codes state
+  const [recoveryStatus, setRecoveryStatus] = useState<RecoveryCodesStatus | null>(null);
+  const [generatedCodes, setGeneratedCodes] = useState<string[] | null>(null);
+  const [regenLoading, setRegenLoading] = useState(false);
+
   // Disconnect modal state
   const [isDisconnectOpen, setIsDisconnectOpen] = useState(false);
   const [disconnectTarget, setDisconnectTarget] = useState<{
@@ -309,18 +324,20 @@ function SecurityTab({
   const fetchContacts = useCallback(async () => {
     if (!session?.access_token) return;
     try {
-      const [emailRes, phoneRes, conns, providers, authCfg] = await Promise.all([
+      const [emailRes, phoneRes, conns, providers, authCfg, recStatus] = await Promise.all([
         apiFetch("/api/users/me/emails"),
         apiFetch("/api/users/me/phones"),
         fetchMyConnections(),
         fetchOAuthProviders(),
         fetchAuthConfig(),
+        fetchRecoveryCodesStatus(),
       ]);
       if (emailRes.ok) setEmails(await emailRes.json());
       if (phoneRes.ok) setPhones(await phoneRes.json());
       setConnections(conns);
       if (providers.length > 0) setProviderCatalog(providers);
       setPhoneLoginEnabled(authCfg.phone_login_enabled);
+      setRecoveryStatus(recStatus);
     } catch (err) {
       console.error("Failed to fetch contacts:", err);
     }
@@ -580,7 +597,7 @@ function SecurityTab({
   // We count verified manual emails and distinct provider identities
 
   return (
-    <Card variant="glass">
+    <Card data-setting-id="personal-info" variant="glass">
       <CardContent className="p-5 space-y-6">
         <div>
           <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Login &amp; Security</h2>
@@ -594,7 +611,7 @@ function SecurityTab({
         )}
 
         {/* ── Email Addresses ── */}
-        <div className="space-y-3">
+        <div data-setting-id="emails" className="space-y-3">
           <div className="border-b border-white/[0.08] pb-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
               Email Addresses
@@ -612,8 +629,11 @@ function SecurityTab({
           ) : (
             <div className="flex flex-col gap-2">
               {emails.map((emailItem) => {
+                const sessionEmail = session?.user?.session_email;
                 const isAuthIdentity =
-                  emailItem.email === session?.user?.email && session?.user?.auth_method !== "phone";
+                  session?.user?.auth_method !== "phone" &&
+                  Boolean(sessionEmail) &&
+                  emailItem.email.toLowerCase() === sessionEmail!.toLowerCase();
                 const canRemove = !emailItem.is_primary && emails.length > 1;
                 const canSetPrimary = !emailItem.is_primary && emailItem.is_verified;
 
@@ -769,7 +789,7 @@ function SecurityTab({
         </div>
 
         {/* ── Phone Numbers ── */}
-        <div className="space-y-3">
+        <div data-setting-id="phones" className="space-y-3">
           <div className="border-b border-white/[0.08] pb-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
               Phone Numbers
@@ -787,13 +807,18 @@ function SecurityTab({
           ) : (
             <div className="flex flex-col gap-2">
               {phones.map((phoneItem) => {
+                const sessionPhone = session?.user?.session_phone;
                 const isAuthIdentity =
-                  session?.user?.auth_method === "phone" && phoneItem.phone === session?.user?.phone;
+                  session?.user?.auth_method === "phone" &&
+                  Boolean(sessionPhone) &&
+                  phoneItem.phone === sessionPhone;
                 const canRemove = !phoneItem.is_primary && phones.length > 1 && !isAuthIdentity;
                 const canSetPrimary = !phoneItem.is_primary;
 
                 const removeDisabledReason = phoneItem.is_primary
                   ? "This is your primary phone. Edit it directly or set another phone as primary before removing this one."
+                  : isAuthIdentity
+                  ? "This phone number is being used in your current session."
                   : phones.length <= 1
                   ? "You must have at least one phone number on your account."
                   : undefined;
@@ -950,7 +975,7 @@ function SecurityTab({
         </div>
 
         {/* ── Linked Accounts ── */}
-        <div className="space-y-3">
+        <div data-setting-id="connections" className="space-y-3">
           <div className="border-b border-white/[0.08] pb-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">Linked Accounts</h3>
             <p className="text-xs text-zinc-500 leading-relaxed max-w-2xl mt-0.5">
@@ -1102,7 +1127,77 @@ function SecurityTab({
             })}
           </div>
         </div>
+
+        {/* ── Emergency Recovery Codes ── */}
+        <div data-setting-id="recovery-codes" className="space-y-3">
+          <div className="border-b border-white/[0.08] pb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                Emergency Recovery Codes
+              </h3>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Single-use backup codes that restore account access if you lose all emails, phones, and linked social logins.
+              </p>
+            </div>
+            {recoveryStatus && (
+              <Badge
+                variant={recoveryStatus.remaining_count > 0 ? "success" : "warning"}
+                size="xs"
+              >
+                {recoveryStatus.remaining_count > 0
+                  ? `${recoveryStatus.remaining_count} of ${recoveryStatus.total_count} unused`
+                  : "Not set up"}
+              </Badge>
+            )}
+          </div>
+
+          <ListCard>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-zinc-100">
+                {recoveryStatus && recoveryStatus.total_count > 0
+                  ? `${recoveryStatus.remaining_count} unused emergency codes remaining`
+                  : "No recovery codes generated yet"}
+              </p>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                {recoveryStatus?.generated_at
+                  ? `Last generated ${new Date(recoveryStatus.generated_at).toLocaleDateString()}. Regenerating replaces all older codes.`
+                  : "Recommended: Generate 8 printable codes and store them in a password manager or safe place."}
+              </p>
+            </div>
+            <Button
+              size="xs"
+              variant={recoveryStatus && recoveryStatus.total_count > 0 ? "outline" : "primary"}
+              loading={regenLoading}
+              disabled={regenLoading}
+              onClick={async () => {
+                setContactActionError("");
+                setRegenLoading(true);
+                const res = await regenerateRecoveryCodes();
+                setRegenLoading(false);
+                if (!res.ok) {
+                  setContactActionError(res.error);
+                  return;
+                }
+                setGeneratedCodes(res.codes);
+                setRecoveryStatus({
+                  remaining_count: res.remaining_count,
+                  total_count: res.total_count,
+                  generated_at: res.generated_at,
+                });
+                void refreshNotifications();
+              }}
+            >
+              {recoveryStatus && recoveryStatus.total_count > 0 ? "Regenerate codes" : "Generate codes"}
+            </Button>
+          </ListCard>
+        </div>
       </CardContent>
+
+      <RecoveryCodesModal
+        isOpen={Boolean(generatedCodes)}
+        codes={generatedCodes || []}
+        onClose={() => setGeneratedCodes(null)}
+      />
 
       <DisconnectSocialModal
         isOpen={isDisconnectOpen}
@@ -1113,6 +1208,7 @@ function SecurityTab({
         onSuccess={() => {
           fetchContacts();
           loadSession();
+          void refreshNotifications();
         }}
       />
       <SecondaryContactModal
@@ -1122,6 +1218,7 @@ function SecurityTab({
         onSuccess={() => {
           fetchContacts();
           loadSession();
+          void refreshNotifications();
         }}
       />
       {verifyContact && (
@@ -1136,6 +1233,7 @@ function SecurityTab({
           onSuccess={() => {
             fetchContacts();
             loadSession();
+            void refreshNotifications();
           }}
         />
       )}
@@ -1249,7 +1347,7 @@ function NotificationsTab() {
   return (
     <div className="space-y-5">
       {/* Section 1 — My Notification Preferences */}
-      <Card variant="glass">
+      <Card data-setting-id="notifications-owner" variant="glass">
         <CardContent className="p-5 space-y-4">
           <div>
             <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">My Notification Preferences</h2>
@@ -1361,7 +1459,7 @@ function NotificationsTab() {
       </Card>
 
       {/* Section 2 — Household Contacts */}
-      <Card variant="glass">
+      <Card data-setting-id="notifications-contacts" variant="glass">
         <CardContent className="p-5 space-y-4">
           <div>
             <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Household Contacts</h2>
@@ -1514,7 +1612,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
   return (
     <div className="space-y-5">
       {/* Primary Account & Notification Contacts */}
-      <Card variant="glass">
+      <Card data-setting-id="household-contacts" variant="glass">
         <CardContent className="p-5 space-y-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
@@ -1589,6 +1687,11 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
                         {contact.phone_verified ? "Phone verified" : "Phone unverified"}
                       </Badge>
                     )}
+                    {contact.allow_recovery && (
+                      <Badge variant="info" size="xs">
+                        Recovery contact
+                      </Badge>
+                    )}
                   </div>
                   {(contact.email || contact.phone) && (
                     <p className="text-xs text-zinc-400 mt-0.5">
@@ -1618,7 +1721,7 @@ function HouseholdTab({ household, fetchHousehold, loading }: { household: House
       </Card>
 
       {/* Dependents */}
-      <Card variant="glass">
+      <Card data-setting-id="dependents" variant="glass">
         <CardContent className="p-5 space-y-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
@@ -1760,7 +1863,7 @@ function BillingTab({ household }: { household: Household | null }) {
   };
 
   return (
-    <Card variant="glass">
+    <Card data-setting-id="personal-info" variant="glass">
       <CardContent className="p-5 space-y-5">
         <div>
           <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Subscription &amp; Billing</h2>
@@ -1820,7 +1923,7 @@ function AdvancedTab() {
           <p className="text-xs sm:text-sm text-zinc-400">Irreversible and destructive actions.</p>
         </div>
 
-        <div className="border border-red-500/25 bg-red-950/20 rounded-lg p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div data-setting-id="advanced-danger" className="border border-red-500/25 bg-red-950/20 rounded-lg p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">Delete Account</h3>
             <p className="text-xs text-zinc-400 mt-0.5 max-w-md">
@@ -1839,9 +1942,11 @@ function AdvancedTab() {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AccountPage() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get("tab") || "personal";
   const linkCode = searchParams.get("link_code");
+  const focusParam = searchParams.get("focus");
   const setActiveTab = useCallback(
     (tab: string) => setSearchParams({ tab }, { replace: true }),
     [setSearchParams],
@@ -1851,6 +1956,28 @@ export default function AccountPage() {
   }, [setSearchParams]);
   const { household, loading, refreshHousehold: fetchHousehold } = useAuth();
   const [globalLinkError, setGlobalLinkError] = useState(() => searchParams.get("error") || "");
+  const [searchQuery, setSearchQuery] = useState("");
+  const { getFilteredItems, jumpToSetting } = useAccountSettingsSearch(activeTab, setActiveTab);
+  const searchResults = getFilteredItems(searchQuery);
+
+  useEffect(() => {
+    if (!focusParam) return;
+    jumpToSetting({
+      id: `focus-${focusParam}`,
+      title: focusParam,
+      entry: {
+        id: `focus-${focusParam}`,
+        tabId: activeTab,
+        tabLabel: activeTab,
+        title: focusParam,
+        kind: "section",
+        targetId: focusParam,
+      },
+    });
+    const next = new URLSearchParams(searchParams);
+    next.delete("focus");
+    setSearchParams(next, { replace: true });
+  }, [activeTab, focusParam, jumpToSetting, searchParams, setSearchParams]);
 
   useEffect(() => {
     if (searchParams.get("error")) {
@@ -1889,6 +2016,31 @@ export default function AccountPage() {
           {globalLinkError}
         </Alert>
       )}
+      <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <BackButton
+          variant="ghost"
+          size="sm"
+          label="Back to Dashboard"
+          onClick={() => navigate("/dashboard")}
+        />
+        <div className="w-full sm:max-w-sm">
+          <SearchBar
+            variant="glass"
+            size="sm"
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            items={searchResults}
+            enableGlobalShortcut
+            placeholder="Search settings, contacts, or keywords..."
+            ariaLabel="Search Account Settings"
+            emptyMessage="No matching settings found."
+            onSelect={(item) => {
+              setSearchQuery("");
+              jumpToSetting(item);
+            }}
+          />
+        </div>
+      </div>
       <div className="flex flex-col lg:flex-row gap-6 pb-8">
 
         {/* Sidebar Nav */}
@@ -1908,8 +2060,25 @@ export default function AccountPage() {
         </aside>
 
         {/* Main Content Area */}
-        <div className="flex-1 min-w-0">
+        <div id="account-settings-content" className="flex-1 min-w-0">
           <h1 className="text-lg font-display font-bold tracking-tight text-white mb-4 lg:hidden">Account Settings</h1>
+
+          <AccountRecommendationsSection
+            onNavigateToSetting={(tabId, settingId, title) =>
+              jumpToSetting({
+                id: settingId || tabId,
+                title: title || tabId,
+                entry: {
+                  id: settingId || tabId,
+                  tabId,
+                  tabLabel: tabId,
+                  title: title || tabId,
+                  kind: "section",
+                  targetId: settingId,
+                },
+              })
+            }
+          />
 
           <div key={activeTab} className="lh-enter-up">
             {activeTab === "personal"       && <PersonalInfoTab household={household} />}

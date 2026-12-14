@@ -4,7 +4,14 @@ import { Alert, BrandLogo, Card, CardContent, PageShell } from "@lh/ui";
 import { isValidEmailOrPhone } from "@lh/ui/utils";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import VerifyCodeForm from "@/modules/auth/components/VerifyCodeForm";
-import { requestOtp, saveTokens, verifyOtp } from "@/lib/api";
+import {
+  clearPendingOAuthLink,
+  confirmPendingOAuthLink,
+  getPendingOAuthLink,
+  requestOtp,
+  saveTokens,
+  verifyOtp,
+} from "@/lib/api";
 import { useAuth } from "@/modules/auth/contexts/auth-context";
 
 export default function VerifyPage() {
@@ -38,6 +45,23 @@ export default function VerifyPage() {
     // Store the new tokens and load the session into context.
     saveTokens(result.data.access_token, result.data.refresh_token);
     await loadSession();
+
+    const pendingLink = getPendingOAuthLink();
+    if (pendingLink) {
+      clearPendingOAuthLink();
+      const linkRes = await confirmPendingOAuthLink(pendingLink.token);
+      setLoading(false);
+      if (linkRes.ok) {
+        const params = new URLSearchParams({ tab: "security" });
+        if (linkRes.provider) params.set("connected", linkRes.provider);
+        if (linkRes.link_code) params.set("link_code", linkRes.link_code);
+        navigate(`/account?${params.toString()}`, { replace: true });
+      } else {
+        navigate(`/account?tab=security&error=${encodeURIComponent(linkRes.error)}`, { replace: true });
+      }
+      return;
+    }
+
     setLoading(false);
 
     // H5: The verify response carries the household — returning users with a

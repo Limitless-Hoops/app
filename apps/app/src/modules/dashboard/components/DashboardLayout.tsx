@@ -1,8 +1,9 @@
 import React from "react";
-import { Link } from "react-router-dom";
-import { AvatarMenu, Footer, Navbar, type LinkRendererProps } from "@lh/ui";
+import { Link, useNavigate } from "react-router-dom";
+import { AvatarMenu, Footer, Navbar, NotificationBell, type LinkRendererProps } from "@lh/ui";
 import { getInitials } from "@lh/ui/utils";
 import { useAuth } from "@/modules/auth/contexts/auth-context";
+import { useNotificationCenter } from "@/modules/notifications/notification-center-context";
 
 const renderRouterLink = ({ href, children, ...props }: LinkRendererProps) => (
   <Link to={href} {...props}>
@@ -11,7 +12,10 @@ const renderRouterLink = ({ href, children, ...props }: LinkRendererProps) => (
 );
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const navigate = useNavigate();
   const { household, signOut } = useAuth();
+  const { items, unreadCount, markRead, markAllRead, dismissItem } = useNotificationCenter();
+  const urgentUnreadCount = items.filter((item) => item.priority === "high" && !item.read).length;
   // The household owner is the signed-in user; there is no `users` array on
   // a household (the old code silently fell back to "U" forever).
   const owner = household?.owner;
@@ -27,15 +31,58 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         logoHref="/dashboard"
         renderLink={renderRouterLink}
         actions={
-          <AvatarMenu
-            initials={initials}
-            size="md"
-            renderLink={renderRouterLink}
-            items={[
-              { label: "Profile", href: "/account" },
-              { label: "Sign Out", onClick: handleSignOut, variant: "danger" },
-            ]}
-          />
+          <div className="flex items-center gap-2.5">
+            <NotificationBell
+              variant="minimal"
+              size="default"
+              badgeMode={urgentUnreadCount > 0 ? "count" : "dot"}
+              unreadCount={urgentUnreadCount > 0 ? urgentUnreadCount : unreadCount}
+              classNames={
+                urgentUnreadCount === 0
+                  ? { badge: "bg-zinc-400 ring-zinc-950" }
+                  : undefined
+              }
+              items={items.map((item) => ({
+                id: item.id,
+                category: item.category,
+                categoryLabel: item.category_label,
+                priority: item.priority,
+                title: item.title,
+                summary: item.summary,
+                actionLabel: item.action_label,
+                actionHref: item.action_href,
+                read: item.read,
+                dismissible: item.dismissible,
+                createdAt: item.created_at,
+              }))}
+              renderLink={renderRouterLink}
+              onMarkAllRead={() => void markAllRead()}
+              onDismissItem={(id) => void dismissItem(id)}
+              onItemClick={(item) => {
+                void markRead(item.id);
+                if (item.actionHref) {
+                  if (item.actionHref.startsWith("http")) {
+                    window.location.assign(item.actionHref);
+                  } else {
+                    navigate(item.actionHref);
+                  }
+                }
+              }}
+              footerAction={{
+                label: "Manage settings & recommendations",
+                href: "/account?tab=notifications",
+              }}
+            />
+            <AvatarMenu
+              initials={initials}
+              size="md"
+              renderLink={renderRouterLink}
+              items={[
+                { label: "Profile", href: "/account" },
+                { label: "Sign Out", onClick: handleSignOut, variant: "danger" },
+              ]}
+            />
+          </div>
         }
       />
 

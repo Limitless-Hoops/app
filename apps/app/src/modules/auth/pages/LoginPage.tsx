@@ -12,7 +12,16 @@ import {
   PageShell,
 } from "@lh/ui";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
-import { fetchAuthConfig, fetchOAuthProviders, getOAuthLoginUrl, navigateExternal, requestOtp, type OAuthProviderInfo } from "@/lib/api";
+import {
+  clearPendingOAuthLink,
+  fetchAuthConfig,
+  fetchOAuthProviders,
+  getOAuthLoginUrl,
+  getPendingOAuthLink,
+  navigateExternal,
+  requestOtp,
+  type OAuthProviderInfo,
+} from "@/lib/api";
 import { OAuthProviderIcon } from "@/modules/auth/components/OAuthProviderIcon";
 
 const DEFAULT_PROVIDERS: OAuthProviderInfo[] = [
@@ -25,6 +34,7 @@ const DEFAULT_PROVIDERS: OAuthProviderInfo[] = [
 export default function LoginPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [oauthError, setOauthError] = useState(() => searchParams.get("error") || "");
+  const [pendingOAuth, setPendingOAuth] = useState(() => getPendingOAuthLink());
   const [providers, setProviders] = useState<OAuthProviderInfo[]>(DEFAULT_PROVIDERS);
   const [phoneLoginEnabled, setPhoneLoginEnabled] = useState(true);
   const [identifier, setIdentifier] = useState("");
@@ -115,6 +125,19 @@ export default function LoginPage() {
           {oauthError && (
             <Alert variant="destructive" onDismiss={() => setOauthError("")} className="mb-4">
               {oauthError}
+            </Alert>
+          )}
+          {pendingOAuth && (
+            <Alert
+              variant="info"
+              title={`Linking ${pendingOAuth.providerLabel}`}
+              onDismiss={() => {
+                clearPendingOAuthLink();
+                setPendingOAuth(null);
+              }}
+              className="mb-4"
+            >
+              Sign in with your email or phone below to finish linking your {pendingOAuth.providerLabel} account.
             </Alert>
           )}
 
@@ -211,6 +234,14 @@ export default function LoginPage() {
             <Button type="submit" fullWidth loading={loading}>
               {loading ? "Sending code..." : "Send login code"}
             </Button>
+            <div className="pt-1 text-center">
+              <Link
+                to="/auth/recover"
+                className="text-xs text-zinc-400 underline underline-offset-2 transition-colors hover:text-white"
+              >
+                Lost access to all sign-in methods?
+              </Link>
+            </div>
           </form>
         </CardContent>
       </Card>

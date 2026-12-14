@@ -51,8 +51,11 @@ func setupHandlerTestDB(t *testing.T) {
 		&models.ConnectedAccount{},
 		&models.OAuthState{},
 		&models.OAuthExchangeCode{},
+		&models.OAuthPendingSignup{},
 		&models.ContactVerification{},
 		&models.Household{},
+		&models.RefreshToken{},
+		&models.AuthOTP{},
 	); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
@@ -682,4 +685,134 @@ func TestPrepareOnboardingEmailAndPhoneAndStagedEdits(t *testing.T) {
 	if afterVerifyPhone.Phone != phone2 || !afterVerifyPhone.IsVerified {
 		t.Fatalf("expected phone updated to %s after verify: %+v", phone2, afterVerifyPhone)
 	}
+}
+
+func TestPendingOAuthConfirmationAndLink(t *testing.T) {
+	setupHandlerTestDB(t)
+	now := time.Now()
+	primaryEmail := "pending-primary-" + uuid.New().String()[:8] + "@example.com"
+	secondaryEmail := "pending-secondary-" + uuid.New().String()[:8] + "@example.com"
+	fbSub := "fb-pending-" + uuid.New().String()[:8]
+
+	userA := models.User{ID: uuid.New().String(), FirstName: "Parent", LastName: "One", CreatedAt: now, UpdatedAt: now}
+	if err := database.DB.Create(&userA).Error; err != nil {
+		t.Fatalf("create userA: %v", err)
+	}
+	var createdUserIDs = []string{userA.ID}
+	defer func() {
+		database.DB.Delete(&models.OAuthPendingSignup{}, "provider_user_id LIKE ?", "%pending-%")
+		cleanupTestUsers(createdUserIDs...)
+	}()
+
+	database.DB.Create(&models.UserEmail{
+		ID: uuid.New().String(), UserID: userA.ID, Email: primaryEmail,
+		IsPrimary: true, IsVerified: true, SourceProvider: "email", CreatedAt: now,
+	})
+	database.DB.Create(&models.UserEmail{
+		ID: uuid.New().String(), UserID: userA.ID, Email: secondaryEmail,
+		IsPrimary: false, IsVerified: true, SourceProvider: "facebook", CreatedAt: now,
+	})
+	// Previously linked, then revoked (unlinked) Facebook account.
+	database.DB.Create(&models.ConnectedAccount{
+		ID: uuid.New().String(), UserID: userA.ID, Provider: "facebook", ProviderUserID: fbSub,
+		Email: secondaryEmail, EmailVerified: true, Status: "revoked", CreatedAt: now, UpdatedAt: now,
+	})
+
+	// 1. Signing in with unlinked Facebook must NOT silently create a new user.
+	var usersBefore int64
+	database.DB.Model(&models.User{}).Count(&usersBefore)
+
+	_, _, pendingToken, err := resolveOAuthLogin(
+		"facebook",
+		models.OAuthState{RequestedScopes: "email public_profile", Capabilities: oauth.CapSignIn},
+		oauth.TokenBundle{AccessToken: "fb-tok"},
+		oauth.ProviderProfile{
+			ProviderUserID: fbSub, Email: secondaryEmail, EmailVerified: true,
+			DisplayName: "Parent One FB",
+		},
+	)
+	if err != nil {
+		t.Fatalf("resolveOAuthLogin: %v", err)
+	}
+	if pendingToken == "" {
+		t.Fatal("expected pendingToken for unlinked OAuth login with secondary email")
+	}
+
+	var usersAfter int64
+	database.DB.Model(&models.User{}).Count(&usersAfter)
+	if usersAfter != usersBefore {
+		t.Fatalf("expected no silent user creation, before=%d after=%d", usersBefore, usersAfter)
+	}
+
+	// 2. GET /api/auth/oauth/pending returns matched_secondary_hint=true
+	app := fiber.New()
+	app.Get("/api/auth/oauth/pending", GetPendingOAuth)
+	app.Post("/api/auth/oauth/pending/create", ConfirmPendingOAuthCreate)
+	app.Post("/api/auth/oauth/pending/link", func(c *fiber.Ctx) error {
+		c.Locals("user_id", userA.ID)
+		return ConfirmPendingOAuthLink(c)
+	})
+
+	rGet := httptest.NewRequest(http.MethodGet, "/api/auth/oauth/pending?token="+pendingToken, nil)
+	respGet, err := app.Test(rGet)
+	if err != nil || respGet.StatusCode != http.StatusOK {
+		t.Fatalf("GET pending failed: %v status=%d", err, respGet.StatusCode)
+	}
+	var getOut struct {
+		Provider             string `json:"provider"`
+		MatchedSecondaryHint bool   `json:"matched_secondary_hint"`
+	}
+	_ = json.NewDecoder(respGet.Body).Decode(&getOut)
+	if getOut.Provider != "facebook" || !getOut.MatchedSecondaryHint {
+		t.Fatalf("expected facebook + matched_secondary_hint=true, got %+v", getOut)
+	}
+
+	// 3. POST /api/auth/oauth/pending/link re-links Facebook to userA cleanly
+	linkBody, _ := json.Marshal(map[string]string{"token": pendingToken})
+	rLink := httptest.NewRequest(http.MethodPost, "/api/auth/oauth/pending/link", bytes.NewReader(linkBody))
+	rLink.Header.Set("Content-Type", "application/json")
+	respLink, err := app.Test(rLink)
+	if err != nil || respLink.StatusCode != http.StatusOK {
+		t.Fatalf("POST pending/link failed: %v status=%d", err, respLink.StatusCode)
+	}
+	var relinked models.ConnectedAccount
+	if err := database.DB.Where("provider = ? AND provider_user_id = ? AND status = ?", "facebook", fbSub, "active").First(&relinked).Error; err != nil {
+		t.Fatalf("expected active relinked ConnectedAccount: %v", err)
+	}
+	if relinked.UserID != userA.ID {
+		t.Fatalf("expected relinked to userA %s, got %s", userA.ID, relinked.UserID)
+	}
+
+	// 4. Explicit ConfirmPendingOAuthCreate creates a new account when chosen
+	gSub := "g-pending-" + uuid.New().String()[:8]
+	_, _, createTok, err := resolveOAuthLogin(
+		"google",
+		models.OAuthState{RequestedScopes: "openid email", Capabilities: oauth.CapSignIn},
+		oauth.TokenBundle{AccessToken: "g-tok"},
+		oauth.ProviderProfile{
+			ProviderUserID: gSub, Email: "brand-new-" + gSub + "@example.com",
+			EmailVerified: true, FirstName: "New", LastName: "User",
+		},
+	)
+	if err != nil || createTok == "" {
+		t.Fatalf("expected pending token for new google login, err=%v", err)
+	}
+	createBody, _ := json.Marshal(map[string]string{"token": createTok})
+	rCreate := httptest.NewRequest(http.MethodPost, "/api/auth/oauth/pending/create", bytes.NewReader(createBody))
+	rCreate.Header.Set("Content-Type", "application/json")
+	respCreate, err := app.Test(rCreate)
+	if err != nil || respCreate.StatusCode != http.StatusOK {
+		t.Fatalf("POST pending/create failed: %v status=%d", err, respCreate.StatusCode)
+	}
+	var createOut struct {
+		IsNewUser bool `json:"is_new_user"`
+		User      struct {
+			ID string `json:"id"`
+		} `json:"user"`
+	}
+	_ = json.NewDecoder(respCreate.Body).Decode(&createOut)
+	if !createOut.IsNewUser || createOut.User.ID == "" {
+		t.Fatalf("expected new user created, got %+v", createOut)
+	}
+	createdUserIDs = append(createdUserIDs, createOut.User.ID)
 }
