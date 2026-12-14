@@ -8,6 +8,7 @@ import (
 	"github.com/limitless-hoops/api/database"
 	"github.com/limitless-hoops/api/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var defaultNotificationCategories = []string{"billing", "events", "announcements", "security"}
@@ -99,18 +100,56 @@ func ensureNotificationPrefsForTargetTx(tx *gorm.DB, userID, targetType, targetI
 			}
 		}
 
-		if err := tx.Model(&models.NotificationPreference{}).Create(map[string]interface{}{
-			"id":          uuid.New().String(),
-			"user_id":     userID,
-			"target_id":   targetID,
-			"target_type": targetType,
-			"category":    cat,
-			"enabled":     enabled,
-		}).Error; err != nil {
+		if err := tx.Model(&models.NotificationPreference{}).
+			Clauses(clause.OnConflict{DoNothing: true}).
+			Create(map[string]interface{}{
+				"id":          uuid.New().String(),
+				"user_id":     userID,
+				"target_id":   targetID,
+				"target_type": targetType,
+				"category":    cat,
+				"enabled":     enabled,
+			}).Error; err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ensureAllNotificationPrefsForUser initializes missing notification preference rows
+// for all verified owner emails/phones and household contacts owned by userID.
+func ensureAllNotificationPrefsForUser(tx *gorm.DB, userID string) map[string]models.HouseholdContact {
+	contactMap := make(map[string]models.HouseholdContact)
+	if tx == nil || userID == "" {
+		return contactMap
+	}
+
+	var verifiedEmails []models.UserEmail
+	_ = tx.Where("user_id = ? AND is_verified = ?", userID, true).Find(&verifiedEmails).Error
+	for _, ue := range verifiedEmails {
+		_ = ensureNotificationPrefsForTargetTx(tx, userID, "email", ue.ID)
+	}
+	var verifiedPhones []models.UserPhone
+	_ = tx.Where("user_id = ? AND is_verified = ?", userID, true).Find(&verifiedPhones).Error
+	for _, up := range verifiedPhones {
+		_ = ensureNotificationPrefsForTargetTx(tx, userID, "phone", up.ID)
+	}
+
+	var hh models.Household
+	if err := tx.Select("id").Where("owner_id = ?", userID).First(&hh).Error; err == nil {
+		var contacts []models.HouseholdContact
+		_ = tx.Where("household_id = ?", hh.ID).Order("created_at ASC").Find(&contacts).Error
+		for _, ct := range contacts {
+			contactMap[ct.ID] = ct
+			if ct.Email != "" {
+				_ = ensureNotificationPrefsForTargetTx(tx, userID, "contact_email", ct.ID)
+			}
+			if ct.Phone != "" {
+				_ = ensureNotificationPrefsForTargetTx(tx, userID, "contact_phone", ct.ID)
+			}
+		}
+	}
+	return contactMap
 }
 
 // NotificationPreferenceEnriched adds contact label and value for display in the UI.
@@ -129,34 +168,8 @@ func GetMyNotifications(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
 	}
 
-	// Ensure every verified email and phone on the account has notification preference rows.
-	var verifiedEmails []models.UserEmail
-	_ = database.DB.Where("user_id = ? AND is_verified = ?", userID, true).Find(&verifiedEmails).Error
-	for _, ue := range verifiedEmails {
-		_ = ensureNotificationPrefsForTargetTx(database.DB, userID, "email", ue.ID)
-	}
-	var verifiedPhones []models.UserPhone
-	_ = database.DB.Where("user_id = ? AND is_verified = ?", userID, true).Find(&verifiedPhones).Error
-	for _, up := range verifiedPhones {
-		_ = ensureNotificationPrefsForTargetTx(database.DB, userID, "phone", up.ID)
-	}
-
-	// Also ensure every household contact email and phone has notification preference rows.
-	var hh models.Household
-	contactMap := make(map[string]models.HouseholdContact)
-	if err := database.DB.Select("id").Where("owner_id = ?", userID).First(&hh).Error; err == nil {
-		var contacts []models.HouseholdContact
-		_ = database.DB.Where("household_id = ?", hh.ID).Order("created_at ASC").Find(&contacts).Error
-		for _, ct := range contacts {
-			contactMap[ct.ID] = ct
-			if ct.Email != "" {
-				_ = ensureNotificationPrefsForTargetTx(database.DB, userID, "contact_email", ct.ID)
-			}
-			if ct.Phone != "" {
-				_ = ensureNotificationPrefsForTargetTx(database.DB, userID, "contact_phone", ct.ID)
-			}
-		}
-	}
+	// Ensure every verified owner email/phone and household contact has preference rows.
+	contactMap := ensureAllNotificationPrefsForUser(database.DB, userID)
 
 	var prefs []models.NotificationPreference
 	if err := database.DB.Where("user_id = ?", userID).Order("target_type ASC, target_id ASC, category ASC").Find(&prefs).Error; err != nil {

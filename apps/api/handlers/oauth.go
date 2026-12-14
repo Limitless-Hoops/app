@@ -277,6 +277,8 @@ func finishOAuthLink(c *fiber.Ctx, st models.OAuthState, adapter oauth.Adapter, 
 		return redirectWithOAuthError(c, redirectBase, err.Error())
 	}
 
+	notifyOAuthProviderConnected(st.UserID, adapter.ID())
+
 	linkCode, err := oauth.RandomURLToken(32)
 	if err != nil {
 		return redirectWithOAuthError(c, redirectBase, "Connected account, but failed to create confirmation code.")
@@ -304,6 +306,19 @@ func finishOAuthLink(c *fiber.Ctx, st models.OAuthState, adapter oauth.Adapter, 
 		url.QueryEscape(linkCode),
 	)
 	return c.Redirect(target, fiber.StatusFound)
+}
+
+func notifyOAuthProviderConnected(userID, provider string) {
+	label := oauthProviderLabel(provider)
+	dispatchUserNotification(NotificationDispatchInput{
+		UserID:      userID,
+		Category:    "security",
+		Priority:    "medium",
+		Title:       fmt.Sprintf("%s account connected", label),
+		Summary:     fmt.Sprintf("%s was linked as a sign-in method on your Limitless Hoops account.", label),
+		ActionLabel: "Manage Connected Accounts",
+		ActionHref:  "/account?tab=security&focus=linked-accounts",
+	})
 }
 
 func oauthProviderLabel(provider string) string {
@@ -1000,6 +1015,8 @@ func ConfirmPendingOAuthLink(c *fiber.Ctx) error {
 	if txErr != nil {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": txErr.Error()})
 	}
+
+	notifyOAuthProviderConnected(userID, pending.Provider)
 
 	linkCode, err := oauth.RandomURLToken(32)
 	if err == nil {

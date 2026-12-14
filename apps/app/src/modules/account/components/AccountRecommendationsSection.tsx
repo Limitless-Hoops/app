@@ -11,7 +11,9 @@ export function AccountRecommendationsSection({
   const { items, dismissedCount, dismissItem, markRead, restoreDismissed } = useNotificationCenter();
   const [expanded, setExpanded] = useState(true);
 
-  const recommendations = items.filter((item) => item.category === "account");
+  const recommendations = items.filter(
+    (item) => item.category === "account" && item.id.startsWith("rec-"),
+  );
 
   if (recommendations.length === 0 && dismissedCount === 0) {
     return null;

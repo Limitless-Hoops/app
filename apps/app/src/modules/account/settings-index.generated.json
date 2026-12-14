@@ -425,37 +425,22 @@
     ]
   },
   {
-    "id": "item-notifications-billing-household-alerts",
+    "id": "recent-notification-activity",
     "tabId": "notifications",
     "tabLabel": "Notifications",
-    "title": "Billing Household Alerts",
-    "description": "Billing alerts for household contacts",
-    "kind": "option",
-    "targetId": "notifications-contacts",
-    "matchText": "Billing",
-    "keywords": []
-  },
-  {
-    "id": "item-notifications-events-household-alerts",
-    "tabId": "notifications",
-    "tabLabel": "Notifications",
-    "title": "Events Household Alerts",
-    "description": "Events alerts for household contacts",
-    "kind": "option",
-    "targetId": "notifications-contacts",
-    "matchText": "Events",
-    "keywords": []
-  },
-  {
-    "id": "item-notifications-announcements-household-alerts",
-    "tabId": "notifications",
-    "tabLabel": "Notifications",
-    "title": "Announcements Household Alerts",
-    "description": "Announcements alerts for household contacts",
-    "kind": "option",
-    "targetId": "notifications-contacts",
-    "matchText": "Announcements",
-    "keywords": []
+    "title": "Recent Notification Activity",
+    "description": "Audit trail of security, household contact, and Stripe billing alerts delivered across your enabled channels.",
+    "kind": "section",
+    "targetId": "recent-notification-activity",
+    "matchText": "Recent Notification Activity",
+    "keywords": [
+      "activity log",
+      "notification history",
+      "alerts",
+      "security log",
+      "billing alerts",
+      "delivery channels"
+    ]
   },
   {
     "id": "setting-billing-current-plan",

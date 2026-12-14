@@ -48,6 +48,8 @@ func setupHandlerTestDB(t *testing.T) {
 		&models.UserEmail{},
 		&models.UserPhone{},
 		&models.NotificationPreference{},
+		&models.NotificationFeedState{},
+		&models.NotificationEvent{},
 		&models.ConnectedAccount{},
 		&models.OAuthState{},
 		&models.OAuthExchangeCode{},
@@ -70,6 +72,8 @@ func cleanupTestUsers(userIDs ...string) {
 		}
 		database.DB.Delete(&models.Household{}, "owner_id = ?", id)
 		database.DB.Delete(&models.NotificationPreference{}, "user_id = ?", id)
+		database.DB.Delete(&models.NotificationFeedState{}, "user_id = ?", id)
+		database.DB.Delete(&models.NotificationEvent{}, "user_id = ?", id)
 		database.DB.Delete(&models.ConnectedAccount{}, "user_id = ?", id)
 		database.DB.Delete(&models.OAuthExchangeCode{}, "user_id = ?", id)
 		database.DB.Delete(&models.UserEmail{}, "user_id = ?", id)

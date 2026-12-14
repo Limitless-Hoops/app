@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -163,9 +164,9 @@ func SetPrimaryEmail(c *fiber.Ctx) error {
 
 	id := c.Params("id")
 
+	var target models.UserEmail
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		// Verify target belongs to user
-		var target models.UserEmail
 		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Email record not found")
 		}
@@ -200,6 +201,16 @@ func SetPrimaryEmail(c *fiber.Ctx) error {
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update primary email"})
 	}
+
+	dispatchUserNotification(NotificationDispatchInput{
+		UserID:      userID,
+		Category:    "security",
+		Priority:    "medium",
+		Title:       "Primary email updated",
+		Summary:     fmt.Sprintf("Your primary login email was changed to %s.", target.Email),
+		ActionLabel: "Review Login & Security",
+		ActionHref:  "/account?tab=security&focus=emails",
+	})
 
 	return c.JSON(fiber.Map{"message": "Primary email updated"})
 }
@@ -367,9 +378,9 @@ func SetPrimaryPhone(c *fiber.Ctx) error {
 
 	id := c.Params("id")
 
+	var target models.UserPhone
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		// Verify target belongs to user
-		var target models.UserPhone
 		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Phone record not found")
 		}
@@ -405,6 +416,16 @@ func SetPrimaryPhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update primary phone"})
 	}
 
+	dispatchUserNotification(NotificationDispatchInput{
+		UserID:      userID,
+		Category:    "security",
+		Priority:    "medium",
+		Title:       "Primary phone number updated",
+		Summary:     fmt.Sprintf("Your primary phone number was changed to %s.", target.Phone),
+		ActionLabel: "Review Login & Security",
+		ActionHref:  "/account?tab=security&focus=phones",
+	})
+
 	return c.JSON(fiber.Map{"message": "Primary phone updated"})
 }
 
@@ -429,6 +450,7 @@ func VerifyEmail(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid or expired verification code."})
 	}
 
+	wasEmailEdit := strings.TrimSpace(ver.PendingValue) != ""
 	var target models.UserEmail
 	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
@@ -472,6 +494,18 @@ func VerifyEmail(c *fiber.Ctx) error {
 			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify email"})
+	}
+
+	if wasEmailEdit {
+		dispatchUserNotification(NotificationDispatchInput{
+			UserID:      userID,
+			Category:    "security",
+			Priority:    "medium",
+			Title:       "Email address updated",
+			Summary:     fmt.Sprintf("Your account email address was verified and updated to %s.", target.Email),
+			ActionLabel: "Review Login & Security",
+			ActionHref:  "/account?tab=security&focus=emails",
+		})
 	}
 
 	return c.JSON(fiber.Map{
@@ -527,6 +561,7 @@ func VerifyPhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid or expired verification code."})
 	}
 
+	wasPhoneEdit := strings.TrimSpace(ver.PendingValue) != ""
 	var target models.UserPhone
 	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
@@ -568,6 +603,18 @@ func VerifyPhone(c *fiber.Ctx) error {
 			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
 		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify phone"})
+	}
+
+	if wasPhoneEdit {
+		dispatchUserNotification(NotificationDispatchInput{
+			UserID:      userID,
+			Category:    "security",
+			Priority:    "medium",
+			Title:       "Phone number updated",
+			Summary:     fmt.Sprintf("Your account phone number was verified and updated to %s.", target.Phone),
+			ActionLabel: "Review Login & Security",
+			ActionHref:  "/account?tab=security&focus=phones",
+		})
 	}
 
 	return c.JSON(fiber.Map{

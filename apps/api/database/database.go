@@ -66,6 +66,7 @@ func ConnectDB() {
 		&models.RecoveryChallenge{},
 		&models.RecoveryRequest{},
 		&models.NotificationFeedState{},
+		&models.NotificationEvent{},
 	)
 	if err != nil {
 		log.Fatal("Failed to migrate database. \n", err)
@@ -287,6 +288,11 @@ func ApplySchemaConstraintsAndBackfill(db *gorm.DB) {
 		$$ LANGUAGE plpgsql`,
 		`DROP TRIGGER IF EXISTS trg_notif_prefs_limits ON notification_preferences`,
 		`CREATE TRIGGER trg_notif_prefs_limits BEFORE INSERT OR UPDATE ON notification_preferences FOR EACH ROW EXECUTE FUNCTION enforce_notification_pref_limits()`,
+		`ALTER TABLE notification_events DROP CONSTRAINT IF EXISTS chk_notif_events_category`,
+		`ALTER TABLE notification_events ADD CONSTRAINT chk_notif_events_category CHECK (category IN ('security', 'billing', 'account'))`,
+		`ALTER TABLE notification_events DROP CONSTRAINT IF EXISTS chk_notif_events_priority`,
+		`ALTER TABLE notification_events ADD CONSTRAINT chk_notif_events_priority CHECK (priority IN ('high', 'medium', 'low'))`,
+		`CREATE INDEX IF NOT EXISTS idx_notif_events_user_active_created ON notification_events (user_id, created_at DESC) WHERE dismissed_at IS NULL`,
 	}
 	for _, stmt := range ddlStmts {
 		if err := db.Exec(stmt).Error; err != nil {

@@ -25,6 +25,7 @@ import {
   dismissOAuthLinkResult,
   fetchAuthConfig,
   fetchMyConnections,
+  fetchNotificationEvents,
   fetchOAuthLinkResult,
   fetchOAuthProviders,
   fetchRecoveryCodesStatus,
@@ -36,6 +37,7 @@ import {
   type HouseholdContact,
   type HouseholdPlayer,
   type LinkResult,
+  type NotificationEventRecord,
   type OAuthProviderId,
   type OAuthProviderInfo,
   type RecoveryCodesStatus,
@@ -351,6 +353,7 @@ function SecurityTab({
       onClearLinkCode();
       fetchContacts();
       loadSession();
+      void refreshNotifications();
       if (res.ok) {
         if (res.data.suggested_email || res.data.suggested_phone) {
           setPendingLinkResult(res.data);
@@ -362,7 +365,7 @@ function SecurityTab({
     return () => {
       active = false;
     };
-  }, [linkCode, session?.access_token, onClearLinkCode, fetchContacts, loadSession]);
+  }, [linkCode, session?.access_token, onClearLinkCode, fetchContacts, loadSession, refreshNotifications]);
 
   // ── Email actions ──
   const handleSetPrimaryEmail = async (id: string) => {
@@ -373,6 +376,7 @@ function SecurityTab({
     if (res.ok) {
       setEmails((prev) => prev.map((e) => ({ ...e, is_primary: e.id === id })));
       await loadSession();
+      void refreshNotifications();
     } else {
       const data = await res.json().catch(() => ({}));
       setContactActionError(data.error || "Failed to update primary email.");
@@ -506,6 +510,7 @@ function SecurityTab({
     });
     if (res.ok) {
       setPhones((prev) => prev.map((p) => ({ ...p, is_primary: p.id === id })));
+      void refreshNotifications();
     } else {
       const data = await res.json().catch(() => ({}));
       setContactActionError(data.error || "Failed to update primary phone.");
@@ -1228,43 +1233,79 @@ function SecurityTab({
 
 // ─── NotificationsTab ─────────────────────────────────────────────────────────
 
-const NOTIFICATION_CATEGORIES: { key: NotificationPreference["category"]; label: string }[] = [
+type NotificationCategoryDef = {
+  key: NotificationPreference["category"];
+  label: string;
+  comingSoon?: boolean;
+};
+
+const NOTIFICATION_CATEGORIES: NotificationCategoryDef[] = [
   { key: "billing", label: "Billing" },
-  { key: "events", label: "Events" },
-  { key: "announcements", label: "Announcements" },
+  { key: "events", label: "Events", comingSoon: true },
+  { key: "announcements", label: "Announcements", comingSoon: true },
   { key: "security", label: "Security" },
 ];
 
-const CONTACT_NOTIFICATION_CATEGORIES: { key: NotificationPreference["category"]; label: string }[] = [
-  { key: "billing", label: "Billing" },
-  { key: "events", label: "Events" },
-  { key: "announcements", label: "Announcements" },
-];
+const CONTACT_NOTIFICATION_CATEGORIES = NOTIFICATION_CATEGORIES.filter(
+  (cat) => cat.key !== "security",
+);
 
 const MAX_HOUSEHOLD_CONTACTS = 10;
 
+const EVENT_CATEGORY_META: Record<
+  NotificationEventRecord["category"],
+  { label: string; badgeVariant: "warning" | "info" | "secondary" }
+> = {
+  security: { label: "Security", badgeVariant: "warning" },
+  billing: { label: "Billing", badgeVariant: "info" },
+  account: { label: "Account", badgeVariant: "secondary" },
+};
+
 function NotificationsTab() {
   const { session } = useAuth();
-  
+  const navigate = useNavigate();
+  const { items: centerItems, unreadCount } = useNotificationCenter();
+
   const [preferences, setPreferences] = useState<NotificationPreference[]>([]);
   const [notifLoading, setNotifLoading] = useState(false);
   const [prefError, setPrefError] = useState("");
+  const [events, setEvents] = useState<NotificationEventRecord[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+
+  const renderCategoryHeader = (cat: NotificationCategoryDef) => (
+    <th key={cat.key} className="text-center text-xs text-zinc-400 font-medium pb-2.5 px-2">
+      <div className="inline-flex flex-col items-center gap-1">
+        <span>{cat.label}</span>
+        {cat.comingSoon && (
+          <Badge variant="secondary" size="xs" className="text-[10px] font-normal">
+            Coming soon
+          </Badge>
+        )}
+      </div>
+    </th>
+  );
 
   useEffect(() => {
-    const fetchPreferences = async () => {
+    const fetchData = async () => {
       if (!session?.access_token) return;
       setNotifLoading(true);
+      setEventsLoading(true);
       try {
-        const res = await apiFetch("/api/users/me/notifications");
-        if (res.ok) setPreferences(await res.json());
+        const [prefRes, eventRows] = await Promise.all([
+          apiFetch("/api/users/me/notifications"),
+          fetchNotificationEvents(),
+        ]);
+        if (prefRes.ok) setPreferences(await prefRes.json());
+        setEvents(eventRows);
       } catch (err) {
-        console.error("Failed to fetch notification preferences:", err);
+        console.error("Failed to fetch notification settings:", err);
       } finally {
         setNotifLoading(false);
+        setEventsLoading(false);
       }
     };
-    fetchPreferences();
-  }, [session?.access_token]);
+    fetchData();
+  }, [session?.access_token, centerItems.length, unreadCount]);
 
   const handleToggle = async (pref: NotificationPreference) => {
     // Security notifications on the primary contact cannot be disabled
@@ -1368,11 +1409,7 @@ function NotificationsTab() {
                 <thead>
                   <tr className="border-b border-white/[0.08]">
                     <th className="text-left text-xs text-zinc-400 font-medium pb-2.5 pr-4 w-1/3">Contact</th>
-                    {NOTIFICATION_CATEGORIES.map((cat) => (
-                      <th key={cat.key} className="text-center text-xs text-zinc-400 font-medium pb-2.5 px-2">
-                        {cat.label}
-                      </th>
-                    ))}
+                    {NOTIFICATION_CATEGORIES.map(renderCategoryHeader)}
                   </tr>
                 </thead>
                 <tbody>
@@ -1457,11 +1494,7 @@ function NotificationsTab() {
                 <thead>
                   <tr className="border-b border-white/[0.08]">
                     <th className="text-left text-xs text-zinc-400 font-medium pb-2.5 pr-4 w-2/5">Household Contact</th>
-                    {CONTACT_NOTIFICATION_CATEGORIES.map((cat) => (
-                      <th key={cat.key} className="text-center text-xs text-zinc-400 font-medium pb-2.5 px-2">
-                        {cat.label}
-                      </th>
-                    ))}
+                    {CONTACT_NOTIFICATION_CATEGORIES.map(renderCategoryHeader)}
                   </tr>
                 </thead>
                 <tbody>
@@ -1511,6 +1544,74 @@ function NotificationsTab() {
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Section 3 — Recent Notification Activity */}
+      <Card data-setting-id="recent-notification-activity" variant="glass">
+        <CardContent className="p-5 space-y-4">
+          <div>
+            <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Recent Notification Activity</h2>
+            <p className="text-xs sm:text-sm text-zinc-400">
+              Audit trail of security, household contact, and Stripe billing alerts delivered across your enabled channels.
+            </p>
+          </div>
+
+          {eventsLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-14" />
+              <Skeleton className="h-14" />
+            </div>
+          ) : events.length === 0 ? (
+            <EmptyState
+              compact
+              description="No recent security, household, or billing notifications have been recorded yet."
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {events.map((ev) => {
+                const meta = EVENT_CATEGORY_META[ev.category] ?? EVENT_CATEGORY_META.account;
+                return (
+                  <div
+                    key={ev.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={meta.badgeVariant} size="xs">
+                          {meta.label}
+                        </Badge>
+                        {!ev.read_at && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-label="Unread notification" />
+                        )}
+                        <span className="text-sm font-medium text-white truncate">{ev.title}</span>
+                      </div>
+                      <p className="text-xs text-zinc-400">{ev.summary}</p>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+                        <span>{new Date(ev.created_at).toLocaleString()}</span>
+                        {ev.channels_delivered && (
+                          <>
+                            <span>•</span>
+                            <span>{ev.channels_delivered}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    {ev.action_href && ev.action_label && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => navigate(ev.action_href!)}
+                      >
+                        {ev.action_label}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </CardContent>

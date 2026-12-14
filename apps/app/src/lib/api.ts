@@ -783,10 +783,32 @@ export interface NotificationCenterItem {
   action_href: string;
   tab_id?: string;
   setting_id?: string;
+  channels_delivered?: string;
   dismissible: boolean;
   read: boolean;
   dismissed: boolean;
   created_at?: string;
+}
+
+export interface NotificationEventRecord {
+  id: string;
+  user_id: string;
+  category: "security" | "billing" | "account";
+  priority: "high" | "medium" | "low";
+  title: string;
+  summary: string;
+  action_label?: string;
+  action_href?: string;
+  channels_delivered: string;
+  read_at?: string | null;
+  dismissed_at?: string | null;
+  created_at: string;
+}
+
+export async function fetchNotificationEvents(): Promise<NotificationEventRecord[]> {
+  const res = await apiFetch("/api/users/me/notifications/events");
+  if (!res.ok) return [];
+  return res.json();
 }
 
 export interface NotificationCenterResponse {

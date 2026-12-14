@@ -120,6 +120,7 @@ func main() {
 	// Notification preferences
 	api.Get("/users/me/notifications", handlers.GetMyNotifications)
 	api.Put("/users/me/notifications/:id", handlers.UpdateNotificationPreference)
+	api.Get("/users/me/notifications/events", handlers.GetNotificationEvents)
 	api.Get("/users/me/notifications/center", handlers.GetNotificationCenter)
 	api.Post("/users/me/notifications/center/read-all", handlers.MarkAllNotificationCenterRead)
 	api.Post("/users/me/notifications/center/restore", handlers.RestoreNotificationCenterItems)

@@ -875,6 +875,7 @@ func AddPlayer(c *fiber.Ctx) error {
 		UpdatedAt:      now,
 	}
 
+	var newlyAddedEmergency []models.HouseholdContact
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&player).Error; err != nil {
 			return err
@@ -892,7 +893,9 @@ func AddPlayer(c *fiber.Ctx) error {
 		if err := syncPlayerRelationshipsTx(tx, householdID, hh.OwnerID, player.ID, relsToCreate, false); err != nil {
 			return err
 		}
-		return syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, player.ID, req.EmergencyContacts)
+		var emErr error
+		newlyAddedEmergency, emErr = syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, player.ID, req.EmergencyContacts)
+		return emErr
 	})
 
 	if err != nil {
@@ -904,6 +907,8 @@ func AddPlayer(c *fiber.Ctx) error {
 			"details": err.Error(),
 		})
 	}
+
+	notifyNewEmergencyContacts(hh.OwnerID, strings.TrimSpace(player.FirstName+" "+player.LastName), newlyAddedEmergency)
 
 	return c.Status(fiber.StatusCreated).JSON(player)
 }
@@ -1038,6 +1043,7 @@ func UpdatePlayer(c *fiber.Ctx) error {
 		"phone":           normalizePhone(req.Phone),
 		"updated_at":      time.Now(),
 	}
+	var newlyAddedEmergency []models.HouseholdContact
 	if err := database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.Player{}).Where("id = ?", playerID).Updates(updates).Error; err != nil {
 			return err
@@ -1048,8 +1054,10 @@ func UpdatePlayer(c *fiber.Ctx) error {
 			}
 		}
 		if req.EmergencyContacts != nil {
-			if err := syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, playerID, req.EmergencyContacts); err != nil {
-				return err
+			var emErr error
+			newlyAddedEmergency, emErr = syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, playerID, req.EmergencyContacts)
+			if emErr != nil {
+				return emErr
 			}
 		}
 		return nil
@@ -1062,6 +1070,7 @@ func UpdatePlayer(c *fiber.Ctx) error {
 		Preload("Contacts").
 		Preload("EmergencyContacts", func(db *gorm.DB) *gorm.DB { return db.Order("priority ASC") }).
 		First(&updated, "id = ?", playerID)
+	notifyNewEmergencyContacts(hh.OwnerID, strings.TrimSpace(updated.FirstName+" "+updated.LastName), newlyAddedEmergency)
 	return c.JSON(updated)
 }
 
@@ -1576,6 +1585,21 @@ func AddHouseholdContact(c *fiber.Ctx) error {
 		return respondFiberError(c, err)
 	}
 
+	contactName := strings.TrimSpace(contact.FirstName + " " + contact.LastName)
+	dispatchUserNotification(NotificationDispatchInput{
+		UserID:       ownerID,
+		Category:     "account",
+		PrefCategory: "security",
+		Priority:     "low",
+		Title:        "Household contact added: " + contactName,
+		Summary:      contactName + " was added as an adult contact on your household account.",
+		ActionLabel:  "View Household & Contacts",
+		ActionHref:   "/account?tab=household",
+	})
+	if contact.AllowRecovery {
+		notifyHouseholdContactDesignation(ownerID, contact, "Account Recovery Contact")
+	}
+
 	return c.Status(fiber.StatusCreated).JSON(contact)
 }
 
@@ -1675,6 +1699,20 @@ func UpdateHouseholdContact(c *fiber.Ctx) error {
 	updated.PlayerIDs = make([]string, 0, len(links))
 	for _, l := range links {
 		updated.PlayerIDs = append(updated.PlayerIDs, l.PlayerID)
+	}
+	if !existing.AllowRecovery && updated.AllowRecovery {
+		contactName := strings.TrimSpace(updated.FirstName + " " + updated.LastName)
+		dispatchUserNotification(NotificationDispatchInput{
+			UserID:       ownerID,
+			Category:     "account",
+			PrefCategory: "security",
+			Priority:     "medium",
+			Title:        "Recovery contact enabled: " + contactName,
+			Summary:      contactName + " can now assist with verified backup account recovery.",
+			ActionLabel:  "View Household & Contacts",
+			ActionHref:   "/account?tab=household",
+		})
+		notifyHouseholdContactDesignation(ownerID, updated, "Account Recovery Contact")
 	}
 	return c.JSON(updated)
 }
@@ -1791,16 +1829,37 @@ func RemoveHouseholdRelationship(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"message": "Relationship removed"})
 }
 
-func syncPlayerEmergencyContactsTx(tx *gorm.DB, householdID, ownerID, playerID string, items []EmergencyContactInput) error {
+func notifyNewEmergencyContacts(ownerID, playerName string, contacts []models.HouseholdContact) {
+	if len(contacts) == 0 {
+		return
+	}
+	role := "Emergency Contact"
+	if strings.TrimSpace(playerName) != "" {
+		role = "Emergency Contact for " + strings.TrimSpace(playerName)
+	}
+	for _, ct := range contacts {
+		notifyHouseholdContactDesignation(ownerID, ct, role)
+	}
+}
+
+func syncPlayerEmergencyContactsTx(tx *gorm.DB, householdID, ownerID, playerID string, items []EmergencyContactInput) ([]models.HouseholdContact, error) {
 	if len(items) == 0 {
-		return fiber.NewError(fiber.StatusBadRequest, "At least 1 emergency contact with a verified phone number is required")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "At least 1 emergency contact with a verified phone number is required")
 	}
 	if len(items) > 3 {
-		return fiber.NewError(fiber.StatusBadRequest, "A dependent can have at most 3 emergency contacts")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "A dependent can have at most 3 emergency contacts")
+	}
+
+	var existingRows []models.PlayerEmergencyContact
+	_ = tx.Where("player_id = ? AND contact_type = 'contact'", playerID).Find(&existingRows).Error
+	alreadyAssigned := make(map[string]struct{}, len(existingRows))
+	for _, er := range existingRows {
+		alreadyAssigned[er.ContactID] = struct{}{}
 	}
 
 	seen := make(map[string]struct{}, len(items))
 	rows := make([]models.PlayerEmergencyContact, 0, len(items))
+	newlyAddedContacts := make([]models.HouseholdContact, 0, len(items))
 	now := time.Now()
 
 	for idx, item := range items {
@@ -1810,35 +1869,38 @@ func syncPlayerEmergencyContactsTx(tx *gorm.DB, householdID, ownerID, playerID s
 			cID = ownerID
 		}
 		if cID == "" {
-			return fiber.NewError(fiber.StatusBadRequest, "Emergency contact ID is required")
+			return nil, fiber.NewError(fiber.StatusBadRequest, "Emergency contact ID is required")
 		}
 
 		key := cType + ":" + cID
 		if _, dup := seen[key]; dup {
-			return fiber.NewError(fiber.StatusBadRequest, "Duplicate emergency contacts are not allowed for the same dependent")
+			return nil, fiber.NewError(fiber.StatusBadRequest, "Duplicate emergency contacts are not allowed for the same dependent")
 		}
 		seen[key] = struct{}{}
 
 		switch cType {
 		case "user":
 			if cID != ownerID {
-				return fiber.NewError(fiber.StatusBadRequest, "Account holder emergency contact does not belong to this household")
+				return nil, fiber.NewError(fiber.StatusBadRequest, "Account holder emergency contact does not belong to this household")
 			}
 			var verifiedCount int64
 			tx.Model(&models.UserPhone{}).Where("user_id = ? AND is_verified = ?", ownerID, true).Count(&verifiedCount)
 			if verifiedCount == 0 {
-				return fiber.NewError(fiber.StatusBadRequest, "Account owner must have a verified phone number to serve as an emergency contact")
+				return nil, fiber.NewError(fiber.StatusBadRequest, "Account owner must have a verified phone number to serve as an emergency contact")
 			}
 		case "contact":
 			var ct models.HouseholdContact
 			if err := tx.Where("id = ? AND household_id = ?", cID, householdID).First(&ct).Error; err != nil {
-				return fiber.NewError(fiber.StatusBadRequest, "Emergency contact does not belong to this household")
+				return nil, fiber.NewError(fiber.StatusBadRequest, "Emergency contact does not belong to this household")
 			}
 			if strings.TrimSpace(ct.Phone) == "" || !ct.PhoneVerified {
-				return fiber.NewError(fiber.StatusBadRequest, "Emergency contact "+ct.FirstName+" "+ct.LastName+" must have a verified phone number")
+				return nil, fiber.NewError(fiber.StatusBadRequest, "Emergency contact "+ct.FirstName+" "+ct.LastName+" must have a verified phone number")
+			}
+			if _, ok := alreadyAssigned[ct.ID]; !ok {
+				newlyAddedContacts = append(newlyAddedContacts, ct)
 			}
 		default:
-			return fiber.NewError(fiber.StatusBadRequest, "Invalid emergency contact type")
+			return nil, fiber.NewError(fiber.StatusBadRequest, "Invalid emergency contact type")
 		}
 
 		rows = append(rows, models.PlayerEmergencyContact{
@@ -1854,14 +1916,14 @@ func syncPlayerEmergencyContactsTx(tx *gorm.DB, householdID, ownerID, playerID s
 	}
 
 	if err := tx.Delete(&models.PlayerEmergencyContact{}, "player_id = ?", playerID).Error; err != nil {
-		return err
+		return nil, err
 	}
 	for i := range rows {
 		if err := tx.Create(&rows[i]).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return newlyAddedContacts, nil
 }
 
 func UpdatePlayerEmergencyContacts(c *fiber.Ctx) error {
@@ -1888,11 +1950,21 @@ func UpdatePlayerEmergencyContacts(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
 
+	var newlyAddedEmergency []models.HouseholdContact
 	if err := database.DB.Transaction(func(tx *gorm.DB) error {
-		return syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, playerID, req.EmergencyContacts)
+		var emErr error
+		newlyAddedEmergency, emErr = syncPlayerEmergencyContactsTx(tx, householdID, hh.OwnerID, playerID, req.EmergencyContacts)
+		return emErr
 	}); err != nil {
 		return respondFiberError(c, err)
 	}
+
+	var pl models.Player
+	playerName := ""
+	if err := database.DB.Select("first_name, last_name").First(&pl, "id = ?", playerID).Error; err == nil {
+		playerName = strings.TrimSpace(pl.FirstName + " " + pl.LastName)
+	}
+	notifyNewEmergencyContacts(hh.OwnerID, playerName, newlyAddedEmergency)
 
 	var saved []models.PlayerEmergencyContact
 	_ = database.DB.Where("player_id = ?", playerID).Order("priority ASC").Find(&saved)

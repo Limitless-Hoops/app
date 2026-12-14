@@ -222,30 +222,22 @@ func resolveBackupTargetForUser(user models.User, channelType, channelID string)
 	return "", "", false
 }
 
-func sendSecurityAlertToUserEmails(user models.User, detail string) {
-	sent := map[string]bool{}
-	for _, em := range user.Emails {
-		addr := normalizeEmail(em.Email)
-		if addr == "" || !em.IsVerified || sent[addr] {
-			continue
-		}
-		sent[addr] = true
-		if err := lhmail.SendRecoverySecurityAlertEmail(addr, detail); err != nil {
-			if err != lhmail.ErrNotConfigured {
-				log.Printf("recovery: security alert failed for %s: %v", addr, err)
-			}
-		}
-	}
-}
-
 func finalizeRecoverySession(c *fiber.Ctx, user models.User, recoveryMethod, alertDetail string) error {
 	now := time.Now()
 	_ = database.DB.Model(&models.RefreshToken{}).
 		Where("user_id = ? AND revoked = ?", user.ID, false).
 		UpdateColumn("revoked", true).Error
 
-	_ = database.DB.Preload("Emails").Preload("Phones").First(&user, "id = ?", user.ID)
-	sendSecurityAlertToUserEmails(user, alertDetail)
+	dispatchUserNotification(NotificationDispatchInput{
+		UserID:      user.ID,
+		Category:    "security",
+		Priority:    "high",
+		Title:       "Account recovery completed",
+		Summary:     alertDetail,
+		Detail:      alertDetail,
+		ActionLabel: "Review Login & Security",
+		ActionHref:  "/account?tab=security",
+	})
 
 	sessionEmail := primaryEmailForUser(user.ID)
 	sessionPhone := primaryPhoneForUser(user.ID)
@@ -345,10 +337,16 @@ func RegenerateRecoveryCodes(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to generate recovery codes"})
 	}
 
-	var user models.User
-	if err := database.DB.Preload("Emails").First(&user, "id = ?", userID).Error; err == nil {
-		sendSecurityAlertToUserEmails(user, "New one-time emergency recovery codes were generated on your Limitless Hoops account. Any previous recovery codes have been invalidated.")
-	}
+	dispatchUserNotification(NotificationDispatchInput{
+		UserID:      userID,
+		Category:    "security",
+		Priority:    "medium",
+		Title:       "Emergency recovery codes updated",
+		Summary:     "New one-time emergency recovery codes were generated on your account; previous codes were invalidated.",
+		Detail:      "New one-time emergency recovery codes were generated on your Limitless Hoops account. Any previous recovery codes have been invalidated.",
+		ActionLabel: "View Recovery Settings",
+		ActionHref:  "/account?tab=security",
+	})
 
 	return c.JSON(fiber.Map{
 		"codes":           plainCodes,

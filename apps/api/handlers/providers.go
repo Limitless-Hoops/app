@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"fmt"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/limitless-hoops/api/auth"
 	"github.com/limitless-hoops/api/database"
@@ -79,6 +81,16 @@ func revokeAndConvertConnection(c *fiber.Ctx, userID string, conns []models.Conn
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update provider email"})
 		}
 	}
+
+	dispatchUserNotification(NotificationDispatchInput{
+		UserID:      userID,
+		Category:    "security",
+		Priority:    "medium",
+		Title:       fmt.Sprintf("%s account disconnected", oauthProviderLabel(provider)),
+		Summary:     fmt.Sprintf("%s was removed from your connected sign-in methods.", oauthProviderLabel(provider)),
+		ActionLabel: "Manage Connected Accounts",
+		ActionHref:  "/account?tab=security&focus=linked-accounts",
+	})
 
 	return c.JSON(fiber.Map{
 		"message": "Provider disconnected successfully from Limitless Hoops.",

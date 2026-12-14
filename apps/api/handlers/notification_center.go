@@ -15,22 +15,23 @@ import (
 // NotificationCenterItem represents an entry in the extensible top-bar
 // Notification Bell feed and Account Settings recommendations panel.
 type NotificationCenterItem struct {
-	ID            string `json:"id"`
-	Category      string `json:"category"`       // account | billing | events | announcements
-	CategoryLabel string `json:"category_label"` // Human-readable filter label
-	Priority      string `json:"priority"`       // high (urgent) | medium (quiet) | low (one-time/quiet)
-	Title         string `json:"title"`
-	Summary       string `json:"summary"`      // Brief line shown in the bell popover
-	Why           string `json:"why"`          // Detailed rationale shown in Account Settings
-	ActionLabel   string `json:"action_label"` // Button CTA
-	ActionHref    string `json:"action_href"`  // Deep link (/account?tab=...&focus=...)
-	TabID         string `json:"tab_id,omitempty"`
-	SettingID     string `json:"setting_id,omitempty"`
-	Dismissible   bool   `json:"dismissible"`
-	OneTime       bool   `json:"one_time,omitempty"`
-	Read          bool   `json:"read"`
-	Dismissed     bool   `json:"dismissed"`
-	CreatedAt     string `json:"created_at,omitempty"`
+	ID                string `json:"id"`
+	Category          string `json:"category"`       // account | security | billing | events | announcements
+	CategoryLabel     string `json:"category_label"` // Human-readable filter label
+	Priority          string `json:"priority"`       // high (urgent) | medium (quiet) | low (one-time/quiet)
+	Title             string `json:"title"`
+	Summary           string `json:"summary"`      // Brief line shown in the bell popover
+	Why               string `json:"why"`          // Detailed rationale shown in Account Settings
+	ActionLabel       string `json:"action_label"` // Button CTA
+	ActionHref        string `json:"action_href"`  // Deep link (/account?tab=...&focus=...)
+	TabID             string `json:"tab_id,omitempty"`
+	SettingID         string `json:"setting_id,omitempty"`
+	ChannelsDelivered string `json:"channels_delivered,omitempty"`
+	Dismissible       bool   `json:"dismissible"`
+	OneTime           bool   `json:"one_time,omitempty"`
+	Read              bool   `json:"read"`
+	Dismissed         bool   `json:"dismissed"`
+	CreatedAt         string `json:"created_at,omitempty"`
 }
 
 func evaluateAccountRecommendations(userID string) ([]NotificationCenterItem, error) {
@@ -260,14 +261,24 @@ func evaluateAccountRecommendations(userID string) ([]NotificationCenterItem, er
 	return items, nil
 }
 
+func eventCategoryLabel(category string) string {
+	switch strings.ToLower(strings.TrimSpace(category)) {
+	case "security":
+		return "Security"
+	case "billing":
+		return "Billing"
+	case "account":
+		return "Account"
+	default:
+		return "Account"
+	}
+}
+
 func buildNotificationFeedForUser(userID string, includeDismissed bool) ([]NotificationCenterItem, int, int, int, error) {
-	items, err := evaluateAccountRecommendations(userID)
+	recItems, err := evaluateAccountRecommendations(userID)
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
-
-	// Future non-account notification sources (billing, events, announcements)
-	// can be appended to `items` right here cleanly.
 
 	var states []models.NotificationFeedState
 	database.DB.Where("user_id = ?", userID).Find(&states)
@@ -276,12 +287,16 @@ func buildNotificationFeedForUser(userID string, includeDismissed bool) ([]Notif
 		stateMap[s.NotificationID] = s
 	}
 
-	visible := make([]NotificationCenterItem, 0, len(items))
+	var events []models.NotificationEvent
+	database.DB.Where("user_id = ?", userID).Order("created_at DESC").Limit(50).Find(&events)
+
+	visibleHighRecs := make([]NotificationCenterItem, 0, len(recItems))
+	visibleOtherRecs := make([]NotificationCenterItem, 0, len(recItems))
 	unreadCount := 0
 	accountRecCount := 0
 	dismissedCount := 0
 
-	for _, item := range items {
+	for _, item := range recItems {
 		if st, ok := stateMap[item.ID]; ok {
 			item.Read = st.ReadAt != nil
 			item.Dismissed = st.DismissedAt != nil && item.Dismissible
@@ -291,17 +306,54 @@ func buildNotificationFeedForUser(userID string, includeDismissed bool) ([]Notif
 			if !includeDismissed {
 				continue
 			}
-		}
-		if !item.Dismissed {
+		} else {
 			if !item.Read {
 				unreadCount++
 			}
-			if item.Category == "account" {
+			if item.Category == "account" && strings.HasPrefix(item.ID, "rec-") {
 				accountRecCount++
 			}
 		}
-		visible = append(visible, item)
+		if item.Priority == "high" {
+			visibleHighRecs = append(visibleHighRecs, item)
+		} else {
+			visibleOtherRecs = append(visibleOtherRecs, item)
+		}
 	}
+
+	visibleEvents := make([]NotificationCenterItem, 0, len(events))
+	for _, ev := range events {
+		dismissed := ev.DismissedAt != nil
+		read := ev.ReadAt != nil
+		if dismissed {
+			dismissedCount++
+			if !includeDismissed {
+				continue
+			}
+		} else if !read {
+			unreadCount++
+		}
+		visibleEvents = append(visibleEvents, NotificationCenterItem{
+			ID:                ev.ID,
+			Category:          ev.Category,
+			CategoryLabel:     eventCategoryLabel(ev.Category),
+			Priority:          ev.Priority,
+			Title:             ev.Title,
+			Summary:           ev.Summary,
+			ActionLabel:       ev.ActionLabel,
+			ActionHref:        ev.ActionHref,
+			ChannelsDelivered: ev.ChannelsDelivered,
+			Dismissible:       true,
+			Read:              read,
+			Dismissed:         dismissed,
+			CreatedAt:         ev.CreatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+
+	visible := make([]NotificationCenterItem, 0, len(visibleHighRecs)+len(visibleEvents)+len(visibleOtherRecs))
+	visible = append(visible, visibleHighRecs...)
+	visible = append(visible, visibleEvents...)
+	visible = append(visible, visibleOtherRecs...)
 
 	return visible, unreadCount, accountRecCount, dismissedCount, nil
 }
@@ -370,6 +422,17 @@ func MarkNotificationCenterRead(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Notification id is required"})
 	}
 
+	if strings.HasPrefix(notifID, "evt-") {
+		now := time.Now()
+		res := database.DB.Model(&models.NotificationEvent{}).
+			Where("id = ? AND user_id = ? AND read_at IS NULL", notifID, userID).
+			UpdateColumn("read_at", &now)
+		if res.Error != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update notification state"})
+		}
+		return c.JSON(fiber.Map{"ok": true})
+	}
+
 	// One-time suggestions auto-dismiss once the user interacts/reads them.
 	alsoDismiss := notifID == "rec-link-social-accounts"
 	if err := upsertFeedState(userID, notifID, true, alsoDismiss); err != nil {
@@ -388,7 +451,14 @@ func MarkAllNotificationCenterRead(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to load notifications"})
 	}
+	now := time.Now()
+	database.DB.Model(&models.NotificationEvent{}).
+		Where("user_id = ? AND dismissed_at IS NULL AND read_at IS NULL", userID).
+		UpdateColumn("read_at", &now)
 	for _, item := range items {
+		if strings.HasPrefix(item.ID, "evt-") {
+			continue
+		}
 		if !item.Read || item.OneTime {
 			_ = upsertFeedState(userID, item.ID, true, item.OneTime)
 		}
@@ -405,6 +475,17 @@ func DismissNotificationCenterItem(c *fiber.Ctx) error {
 	notifID := strings.TrimSpace(c.Params("id"))
 	if notifID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Notification id is required"})
+	}
+
+	if strings.HasPrefix(notifID, "evt-") {
+		now := time.Now()
+		database.DB.Model(&models.NotificationEvent{}).
+			Where("id = ? AND user_id = ?", notifID, userID).
+			Updates(map[string]interface{}{
+				"dismissed_at": &now,
+				"read_at":      &now,
+			})
+		return c.JSON(fiber.Map{"ok": true})
 	}
 
 	items, _, _, _, err := buildNotificationFeedForUser(userID, true)
@@ -431,5 +512,27 @@ func RestoreNotificationCenterItems(c *fiber.Ctx) error {
 	database.DB.Model(&models.NotificationFeedState{}).
 		Where("user_id = ?", userID).
 		UpdateColumn("dismissed_at", nil)
+	database.DB.Model(&models.NotificationEvent{}).
+		Where("user_id = ?", userID).
+		UpdateColumn("dismissed_at", nil)
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// GetNotificationEvents handles GET /api/users/me/notifications/events (protected),
+// returning persisted security, account, and billing activity logs for NotificationsTab.
+func GetNotificationEvents(c *fiber.Ctx) error {
+	userID, ok := c.Locals("user_id").(string)
+	if !ok || userID == "" {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+
+	var events []models.NotificationEvent
+	if err := database.DB.
+		Where("user_id = ?", userID).
+		Order("created_at DESC").
+		Limit(25).
+		Find(&events).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to load notification activity"})
+	}
+	return c.JSON(events)
 }
