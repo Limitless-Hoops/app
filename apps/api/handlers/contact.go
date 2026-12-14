@@ -54,8 +54,8 @@ func AddEmail(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
 	req.Email = normalizeEmail(req.Email)
-	if req.Email == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "email is required"})
+	if !validEmail(req.Email) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Please enter a valid email address"})
 	}
 
 	var count int64
@@ -238,8 +238,8 @@ func AddPhone(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Cannot parse JSON"})
 	}
 	req.Phone = normalizePhone(req.Phone)
-	if req.Phone == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "phone is required"})
+	if !validPhoneE164(req.Phone) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Please enter a valid 10-digit phone number"})
 	}
 
 	var count int64
@@ -372,6 +372,9 @@ func SetPrimaryPhone(c *fiber.Ctx) error {
 		var target models.UserPhone
 		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Phone record not found")
+		}
+		if !target.IsVerified {
+			return fiber.NewError(fiber.StatusBadRequest, "Verify this phone number before making it primary")
 		}
 
 		// Primary phones are globally unique across accounts.
@@ -529,6 +532,9 @@ func VerifyPhone(c *fiber.Ctx) error {
 		if err := tx.Where("id = ? AND user_id = ?", id, userID).First(&target).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Phone record not found")
 		}
+		if !target.IsVerified {
+			return fiber.NewError(fiber.StatusBadRequest, "Verify this phone number before making it primary")
+		}
 
 		if ver.PendingValue != "" {
 			nextPhone := normalizePhone(ver.PendingValue)
@@ -628,8 +634,8 @@ func UpdateEmail(c *fiber.Ctx) error {
 	}
 
 	nextEmail := normalizeEmail(req.Value)
-	if nextEmail == "" || !strings.Contains(nextEmail, "@") || !strings.Contains(nextEmail, ".") {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Valid email address is required"})
+	if !validEmail(nextEmail) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Please enter a valid email address"})
 	}
 
 	if email.Email != nextEmail {
@@ -699,8 +705,8 @@ func UpdatePhone(c *fiber.Ctx) error {
 	}
 
 	normalizedPhone := normalizePhone(req.Value)
-	if normalizedPhone == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Valid phone number is required"})
+	if !validPhoneE164(normalizedPhone) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Please enter a valid 10-digit phone number"})
 	}
 
 	if phone.Phone != normalizedPhone {

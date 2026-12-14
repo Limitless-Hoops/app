@@ -50,20 +50,7 @@ func generateReferralCode() string {
 }
 
 func createDefaultContactNotifPrefs(tx *gorm.DB, userID, targetType, targetID string) error {
-	for _, cat := range []string{"billing", "events", "announcements", "security"} {
-		pref := models.NotificationPreference{
-			ID:         uuid.New().String(),
-			UserID:     userID,
-			TargetType: targetType,
-			TargetID:   targetID,
-			Category:   cat,
-			Enabled:    true,
-		}
-		if err := tx.Create(&pref).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+	return ensureNotificationPrefsForTargetTx(tx, userID, targetType, targetID)
 }
 
 func ensureOnboardingPrimaryEmail(tx *gorm.DB, userID, email, jwtEmail, sourceProvider, authMethod string, keepPulledAsSecondary bool) (string, string, error) {
@@ -528,8 +515,8 @@ func CreateHousehold(c *fiber.Ctx) error {
 	if email == "" {
 		email = jwtEmail
 	}
-	if email == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Primary email address is required"})
+	if !validEmail(email) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Please enter a valid primary email address"})
 	}
 	req.Parent.Email = email
 
@@ -539,10 +526,15 @@ func CreateHousehold(c *fiber.Ctx) error {
 	if phone == "" {
 		phone = jwtPhone
 	}
-	if phone == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Primary phone number is required"})
+	if !validPhoneE164(phone) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Please enter a valid 10-digit primary phone number"})
 	}
 	req.Parent.Phone = phone
+
+	var existingHH models.Household
+	if err := database.DB.Select("id").Where("owner_id = ?", sub).First(&existingHH).Error; err == nil {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "A household already exists for this account"})
+	}
 
 	parentGender, ok := normalizeGender(req.Parent.Gender)
 	if !ok {
@@ -1180,9 +1172,27 @@ func UpdateMyPersonalInfo(c *fiber.Ctx) error {
 	}
 
 	updates := map[string]interface{}{}
-	if req.FirstName != "" { updates["first_name"] = req.FirstName }
-	if req.LastName != "" { updates["last_name"] = req.LastName }
-	if req.DOB != "" { updates["dob"] = req.DOB }
+	if req.FirstName != "" {
+		first := strings.TrimSpace(req.FirstName)
+		if first == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "First name cannot be blank"})
+		}
+		updates["first_name"] = first
+	}
+	if req.LastName != "" {
+		last := strings.TrimSpace(req.LastName)
+		if last == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Last name cannot be blank"})
+		}
+		updates["last_name"] = last
+	}
+	if req.DOB != "" {
+		dob, dobErr := validateMinimumAgeDOB(req.DOB, 18, time.Now())
+		if dobErr != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": dobErr.Error()})
+		}
+		updates["dob"] = dob
+	}
 	if strings.TrimSpace(req.Gender) != "" {
 		gender, ok := normalizeGender(req.Gender)
 		if !ok {
@@ -2000,6 +2010,9 @@ func validateMinimumAgeDOB(dobRaw string, minAge int, now time.Time) (string, er
 		age--
 	}
 	if age < minAge {
+		if minAge == 18 {
+			return "", fmt.Errorf("Account holders must be at least 18 years old for legal and billing terms")
+		}
 		return "", fmt.Errorf("Contacts must be at least %d years old", minAge)
 	}
 	return dobStr, nil
