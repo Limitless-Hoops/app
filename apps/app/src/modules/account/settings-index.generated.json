@@ -477,6 +477,24 @@
     ]
   },
   {
+    "id": "export-data",
+    "tabId": "activity",
+    "tabLabel": "Your Activity",
+    "title": "Export Your Data",
+    "description": "Generate a PDF copy of your profile, household contacts, dependents, memberships, active sessions, and full activity log. Opens in a new tab ready to view or download.",
+    "kind": "section",
+    "targetId": "export-data",
+    "matchText": "Export Your Data",
+    "keywords": [
+      "download data",
+      "pdf export",
+      "export pdf",
+      "backup",
+      "download sessions",
+      "download activity"
+    ]
+  },
+  {
     "id": "setting-billing-current-plan",
     "tabId": "billing",
     "tabLabel": "Subscription & Billing",

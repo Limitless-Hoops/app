@@ -955,6 +955,20 @@ export async function revokeOtherSessions(): Promise<boolean> {
   return res.ok;
 }
 
+export async function exportMyDataPDF(): Promise<{ ok: true; blob: Blob } | { ok: false; error: string }> {
+  try {
+    const res = await apiFetch("/api/users/me/export/pdf");
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || "Failed to export account data." };
+    }
+    const blob = await res.blob();
+    return { ok: true, blob };
+  } catch {
+    return { ok: false, error: "Network error while exporting your data." };
+  }
+}
+
 export interface NotificationCenterResponse {
   items: NotificationCenterItem[];
   unread_count: number;
