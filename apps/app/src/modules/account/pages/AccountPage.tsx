@@ -13,6 +13,7 @@ import {
   FormField,
   Input,
   ListCard,
+  Pagination,
   SearchBar,
   Skeleton,
   Switch,
@@ -26,7 +27,7 @@ import {
   fetchAuthConfig,
   fetchMyConnections,
   fetchMySessions,
-  fetchNotificationEvents,
+  fetchNotificationEventsPage,
   fetchOAuthLinkResult,
   fetchOAuthProviders,
   fetchRecoveryCodesStatus,
@@ -1555,61 +1556,93 @@ function ActivityTab() {
   const navigate = useNavigate();
   const { items: centerItems, unreadCount } = useNotificationCenter();
 
+  const SESSIONS_PAGE_SIZE = 5;
+  const EVENTS_PAGE_SIZE = 8;
+
   const [sessions, setSessions] = useState<SessionActivityItem[]>([]);
+  const [sessionsPage, setSessionsPage] = useState(1);
+  const [sessionsTotal, setSessionsTotal] = useState(0);
+  const [sessionsTotalPages, setSessionsTotalPages] = useState(1);
+  const [otherActiveCount, setOtherActiveCount] = useState(0);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+
   const [events, setEvents] = useState<NotificationEventRecord[]>([]);
+  const [eventsPage, setEventsPage] = useState(1);
+  const [eventsTotal, setEventsTotal] = useState(0);
+  const [eventsTotalPages, setEventsTotalPages] = useState(1);
   const [eventsLoading, setEventsLoading] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<"all" | NotificationEventRecord["category"]>("all");
 
-  const loadActivity = useCallback(async () => {
+  const reloadSessions = useCallback(async (page = sessionsPage) => {
     if (!session?.access_token) return;
     setSessionsLoading(true);
-    setEventsLoading(true);
     try {
-      const [sessRes, eventRows] = await Promise.all([
-        fetchMySessions(),
-        fetchNotificationEvents(),
-      ]);
+      const sessRes = await fetchMySessions(page, SESSIONS_PAGE_SIZE);
       setSessions(sessRes.sessions);
-      setEvents(eventRows);
-    } catch (err) {
-      console.error("Failed to load account activity:", err);
+      setSessionsTotal(sessRes.total);
+      setSessionsTotalPages(sessRes.total_pages);
+      setOtherActiveCount(sessRes.other_active_count);
     } finally {
       setSessionsLoading(false);
+    }
+  }, [session?.access_token, sessionsPage]);
+
+  const reloadEvents = useCallback(async (page = eventsPage, category = categoryFilter) => {
+    if (!session?.access_token) return;
+    setEventsLoading(true);
+    try {
+      const evRes = await fetchNotificationEventsPage({
+        page,
+        pageSize: EVENTS_PAGE_SIZE,
+        category,
+      });
+      setEvents(evRes.items);
+      setEventsTotal(evRes.total);
+      setEventsTotalPages(evRes.total_pages);
+    } finally {
       setEventsLoading(false);
     }
-  }, [session?.access_token]);
+  }, [categoryFilter, eventsPage, session?.access_token]);
 
   useEffect(() => {
     if (!session?.access_token) return;
     let active = true;
     const run = async () => {
-      const [sessRes, eventRows] = await Promise.all([
-        fetchMySessions(),
-        fetchNotificationEvents(),
-      ]);
+      const sessRes = await fetchMySessions(sessionsPage, SESSIONS_PAGE_SIZE);
       if (!active) return;
       setSessions(sessRes.sessions);
-      setEvents(eventRows);
+      setSessionsTotal(sessRes.total);
+      setSessionsTotalPages(sessRes.total_pages);
+      setOtherActiveCount(sessRes.other_active_count);
       setSessionsLoading(false);
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [session?.access_token, sessionsPage, centerItems.length, unreadCount]);
+
+  useEffect(() => {
+    if (!session?.access_token) return;
+    let active = true;
+    const run = async () => {
+      const evRes = await fetchNotificationEventsPage({
+        page: eventsPage,
+        pageSize: EVENTS_PAGE_SIZE,
+        category: categoryFilter,
+      });
+      if (!active) return;
+      setEvents(evRes.items);
+      setEventsTotal(evRes.total);
+      setEventsTotalPages(evRes.total_pages);
       setEventsLoading(false);
     };
     void run();
     return () => {
       active = false;
     };
-  }, [session?.access_token, centerItems.length, unreadCount]);
-
-  const filteredEvents = useMemo(
-    () =>
-      categoryFilter === "all"
-        ? events
-        : events.filter((ev) => ev.category === categoryFilter),
-    [categoryFilter, events],
-  );
-
-  const otherActiveCount = sessions.filter((s) => s.status === "active" && !s.is_current).length;
+  }, [session?.access_token, eventsPage, categoryFilter, centerItems.length, unreadCount]);
 
   return (
     <div className="space-y-5">
@@ -1635,7 +1668,8 @@ function ActivityTab() {
                   const ok = await revokeOtherSessions();
                   setRevokingSessionId(null);
                   if (ok) {
-                    await loadActivity();
+                    await Promise.all([reloadSessions(sessionsPage), reloadEvents(1, categoryFilter)]);
+                    setEventsPage(1);
                   }
                 }}
               >
@@ -1713,7 +1747,8 @@ function ActivityTab() {
                             const ok = await revokeSession(sess.id);
                             setRevokingSessionId(null);
                             if (ok) {
-                              await loadActivity();
+                              await Promise.all([reloadSessions(sessionsPage), reloadEvents(1, categoryFilter)]);
+                              setEventsPage(1);
                             }
                           }}
                         >
@@ -1724,6 +1759,18 @@ function ActivityTab() {
                   </ListCard>
                 );
               })}
+
+              <Pagination
+                variant="default"
+                size="sm"
+                showSummary
+                currentPage={sessionsPage}
+                totalPages={sessionsTotalPages}
+                totalItems={sessionsTotal}
+                pageSize={SESSIONS_PAGE_SIZE}
+                onPageChange={(p) => setSessionsPage(p)}
+                className="pt-2"
+              />
             </div>
           )}
         </CardContent>
@@ -1745,7 +1792,10 @@ function ActivityTab() {
                   key={cat}
                   size="xs"
                   variant={categoryFilter === cat ? "primary" : "outline"}
-                  onClick={() => setCategoryFilter(cat)}
+                  onClick={() => {
+                    setCategoryFilter(cat);
+                    setEventsPage(1);
+                  }}
                 >
                   {cat === "all" ? "All" : EVENT_CATEGORY_META[cat].label}
                 </Button>
@@ -1758,14 +1808,14 @@ function ActivityTab() {
               <Skeleton className="h-14" />
               <Skeleton className="h-14" />
             </div>
-          ) : filteredEvents.length === 0 ? (
+          ) : events.length === 0 ? (
             <EmptyState
               compact
               description="No account activity has been recorded for this filter yet."
             />
           ) : (
             <div className="space-y-2.5">
-              {filteredEvents.map((ev) => {
+              {events.map((ev) => {
                 const meta = EVENT_CATEGORY_META[ev.category] ?? EVENT_CATEGORY_META.account;
                 return (
                   <div
@@ -1806,6 +1856,19 @@ function ActivityTab() {
                   </div>
                 );
               })}
+
+              <Pagination
+                variant="default"
+                size="sm"
+                showSummary
+                showFirstLast
+                currentPage={eventsPage}
+                totalPages={eventsTotalPages}
+                totalItems={eventsTotal}
+                pageSize={EVENTS_PAGE_SIZE}
+                onPageChange={(p) => setEventsPage(p)}
+                className="pt-2"
+              />
             </div>
           )}
         </CardContent>

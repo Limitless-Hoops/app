@@ -157,4 +157,34 @@ func TestSessionMetadataAndImmediateRevocation(t *testing.T) {
 			t.Fatalf("expected no audit-only evt-* items in Bell feed, got %+v", it)
 		}
 	}
+
+	// Verify server pagination on /sessions and /notifications/events
+	pSessReq := httptest.NewRequest(http.MethodGet, "/api/users/me/sessions?page=2&page_size=1", nil)
+	pSessReq.Header.Set("Authorization", "Bearer "+tok1.AccessToken)
+	pSessResp, _ := app.Test(pSessReq)
+	var pSessOut struct {
+		Sessions   []SessionActivityItem `json:"sessions"`
+		Page       int                   `json:"page"`
+		TotalPages int                   `json:"total_pages"`
+		Total      int64                 `json:"total"`
+	}
+	_ = json.NewDecoder(pSessResp.Body).Decode(&pSessOut)
+	if len(pSessOut.Sessions) != 1 || pSessOut.Page != 2 || pSessOut.TotalPages != 2 || pSessOut.Total != 2 {
+		t.Fatalf("unexpected paginated sessions payload: %+v", pSessOut)
+	}
+
+	pEvReq := httptest.NewRequest(http.MethodGet, "/api/users/me/notifications/events?page=1&page_size=2&category=account", nil)
+	pEvReq.Header.Set("Authorization", "Bearer "+tok1.AccessToken)
+	pEvResp, _ := app.Test(pEvReq)
+	var pEvOut struct {
+		Items      []models.NotificationEvent `json:"items"`
+		Page       int                        `json:"page"`
+		TotalPages int                        `json:"total_pages"`
+		Total      int64                      `json:"total"`
+		HasMore    bool                       `json:"has_more"`
+	}
+	_ = json.NewDecoder(pEvResp.Body).Decode(&pEvOut)
+	if len(pEvOut.Items) != 2 || pEvOut.Page != 1 || pEvOut.Total != 2 || pEvOut.TotalPages != 1 || pEvOut.HasMore {
+		t.Fatalf("unexpected paginated events payload: %+v", pEvOut)
+	}
 }

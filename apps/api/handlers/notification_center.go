@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -274,10 +275,10 @@ func eventCategoryLabel(category string) string {
 	}
 }
 
-func buildNotificationFeedForUser(userID string, includeDismissed bool) ([]NotificationCenterItem, int, int, int, error) {
+func buildNotificationFeedForUser(userID string, includeDismissed bool, eventLimit ...int) ([]NotificationCenterItem, int, int, int, bool, error) {
 	recItems, err := evaluateAccountRecommendations(userID)
 	if err != nil {
-		return nil, 0, 0, 0, err
+		return nil, 0, 0, 0, false, err
 	}
 
 	var states []models.NotificationFeedState
@@ -287,14 +288,44 @@ func buildNotificationFeedForUser(userID string, includeDismissed bool) ([]Notif
 		stateMap[s.NotificationID] = s
 	}
 
+	limit := 50
+	if len(eventLimit) > 0 && eventLimit[0] > 0 {
+		limit = eventLimit[0]
+		if limit > 200 {
+			limit = 200
+		}
+	}
+
+	var totalBellEvents int64
+	eventCountQ := database.DB.Model(&models.NotificationEvent{}).
+		Where("user_id = ? AND show_in_bell = ?", userID, true)
+	if !includeDismissed {
+		eventCountQ = eventCountQ.Where("dismissed_at IS NULL")
+	}
+	eventCountQ.Count(&totalBellEvents)
+
 	var events []models.NotificationEvent
-	database.DB.Where("user_id = ? AND show_in_bell = ?", userID, true).Order("created_at DESC").Limit(50).Find(&events)
+	eventQ := database.DB.Where("user_id = ? AND show_in_bell = ?", userID, true)
+	if !includeDismissed {
+		eventQ = eventQ.Where("dismissed_at IS NULL")
+	}
+	eventQ.Order("created_at DESC").Limit(limit).Find(&events)
+
+	var dismissedEventCount int64
+	database.DB.Model(&models.NotificationEvent{}).
+		Where("user_id = ? AND show_in_bell = ? AND dismissed_at IS NOT NULL", userID, true).
+		Count(&dismissedEventCount)
+
+	var unreadEventCount int64
+	database.DB.Model(&models.NotificationEvent{}).
+		Where("user_id = ? AND show_in_bell = ? AND dismissed_at IS NULL AND read_at IS NULL", userID, true).
+		Count(&unreadEventCount)
 
 	visibleHighRecs := make([]NotificationCenterItem, 0, len(recItems))
 	visibleOtherRecs := make([]NotificationCenterItem, 0, len(recItems))
-	unreadCount := 0
+	unreadCount := int(unreadEventCount)
 	accountRecCount := 0
-	dismissedCount := 0
+	dismissedCount := int(dismissedEventCount)
 
 	for _, item := range recItems {
 		if st, ok := stateMap[item.ID]; ok {
@@ -325,14 +356,6 @@ func buildNotificationFeedForUser(userID string, includeDismissed bool) ([]Notif
 	for _, ev := range events {
 		dismissed := ev.DismissedAt != nil
 		read := ev.ReadAt != nil
-		if dismissed {
-			dismissedCount++
-			if !includeDismissed {
-				continue
-			}
-		} else if !read {
-			unreadCount++
-		}
 		visibleEvents = append(visibleEvents, NotificationCenterItem{
 			ID:                ev.ID,
 			Category:          ev.Category,
@@ -355,7 +378,8 @@ func buildNotificationFeedForUser(userID string, includeDismissed bool) ([]Notif
 	visible = append(visible, visibleEvents...)
 	visible = append(visible, visibleOtherRecs...)
 
-	return visible, unreadCount, accountRecCount, dismissedCount, nil
+	hasMore := int64(len(events)) < totalBellEvents
+	return visible, unreadCount, accountRecCount, dismissedCount, hasMore, nil
 }
 
 func upsertFeedState(userID, notificationID string, setRead, setDismiss bool) error {
@@ -398,7 +422,13 @@ func GetNotificationCenter(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
 	}
 	includeDismissed := c.Query("include_dismissed") == "true"
-	items, unreadCount, accountRecCount, dismissedCount, err := buildNotificationFeedForUser(userID, includeDismissed)
+	limit := 50
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		if parsed, parseErr := strconv.Atoi(rawLimit); parseErr == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	items, unreadCount, accountRecCount, dismissedCount, hasMore, err := buildNotificationFeedForUser(userID, includeDismissed, limit)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to load notifications"})
 	}
@@ -408,6 +438,7 @@ func GetNotificationCenter(c *fiber.Ctx) error {
 		"unread_count":                  unreadCount,
 		"account_recommendations_count": accountRecCount,
 		"dismissed_count":               dismissedCount,
+		"has_more":                      hasMore,
 	})
 }
 
@@ -447,7 +478,7 @@ func MarkAllNotificationCenterRead(c *fiber.Ctx) error {
 	if !ok || userID == "" {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
 	}
-	items, _, _, _, err := buildNotificationFeedForUser(userID, false)
+	items, _, _, _, _, err := buildNotificationFeedForUser(userID, false)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to load notifications"})
 	}
@@ -488,7 +519,7 @@ func DismissNotificationCenterItem(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"ok": true})
 	}
 
-	items, _, _, _, err := buildNotificationFeedForUser(userID, true)
+	items, _, _, _, _, err := buildNotificationFeedForUser(userID, true)
 	if err == nil {
 		for _, item := range items {
 			if item.ID == notifID && !item.Dismissible {
@@ -519,20 +550,50 @@ func RestoreNotificationCenterItems(c *fiber.Ctx) error {
 }
 
 // GetNotificationEvents handles GET /api/users/me/notifications/events (protected),
-// returning persisted security, account, and billing activity logs for NotificationsTab.
+// returning persisted security, account, and billing activity logs for Your Activity.
 func GetNotificationEvents(c *fiber.Ctx) error {
 	userID, ok := c.Locals("user_id").(string)
 	if !ok || userID == "" {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
 	}
 
-	var events []models.NotificationEvent
-	if err := database.DB.
-		Where("user_id = ?", userID).
-		Order("created_at DESC").
-		Limit(25).
-		Find(&events).Error; err != nil {
+	page, pageSize, offset, explicit := parsePaginationParams(c, 10, 50)
+	category := strings.ToLower(strings.TrimSpace(c.Query("category")))
+
+	q := database.DB.Model(&models.NotificationEvent{}).Where("user_id = ?", userID)
+	if category == "security" || category == "billing" || category == "account" {
+		q = q.Where("category = ?", category)
+	}
+
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to load notification activity"})
 	}
-	return c.JSON(events)
+
+	var events []models.NotificationEvent
+	findQ := database.DB.Where("user_id = ?", userID)
+	if category == "security" || category == "billing" || category == "account" {
+		findQ = findQ.Where("category = ?", category)
+	}
+	if !explicit {
+		pageSize = 25
+		offset = 0
+	}
+	if err := findQ.Order("created_at DESC").Limit(pageSize).Offset(offset).Find(&events).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to load notification activity"})
+	}
+
+	if !explicit {
+		return c.JSON(events)
+	}
+
+	totalPages := totalPagesForCount(total, pageSize)
+	return c.JSON(fiber.Map{
+		"items":       events,
+		"page":        page,
+		"page_size":   pageSize,
+		"total":       total,
+		"total_pages": totalPages,
+		"has_more":    page < totalPages,
+	})
 }

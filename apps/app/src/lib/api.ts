@@ -811,9 +811,37 @@ export interface NotificationEventRecord {
   created_at: string;
 }
 
+export interface PaginatedResponse<T> {
+  items: T[];
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+  has_more: boolean;
+}
+
 export async function fetchNotificationEvents(): Promise<NotificationEventRecord[]> {
   const res = await apiFetch("/api/users/me/notifications/events");
   if (!res.ok) return [];
+  return res.json();
+}
+
+export async function fetchNotificationEventsPage(opts: {
+  page?: number;
+  pageSize?: number;
+  category?: string;
+} = {}): Promise<PaginatedResponse<NotificationEventRecord>> {
+  const params = new URLSearchParams();
+  params.set("paginated", "true");
+  params.set("page", String(opts.page ?? 1));
+  params.set("page_size", String(opts.pageSize ?? 8));
+  if (opts.category && opts.category !== "all") {
+    params.set("category", opts.category);
+  }
+  const res = await apiFetch(`/api/users/me/notifications/events?${params.toString()}`);
+  if (!res.ok) {
+    return { items: [], page: 1, page_size: opts.pageSize ?? 8, total: 0, total_pages: 1, has_more: false };
+  }
   return res.json();
 }
 
@@ -877,20 +905,37 @@ export interface SessionActivityItem {
 
 export interface MySessionsResponse {
   current_session: {
+    session_id?: string;
     auth_method: string;
     provider: string;
     session_email?: string;
     session_phone?: string;
   };
   sessions: SessionActivityItem[];
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+  has_more: boolean;
+  other_active_count: number;
 }
 
-export async function fetchMySessions(): Promise<MySessionsResponse> {
-  const res = await apiFetch("/api/users/me/sessions");
+export async function fetchMySessions(page = 1, pageSize = 5): Promise<MySessionsResponse> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  const res = await apiFetch(`/api/users/me/sessions?${params.toString()}`);
   if (!res.ok) {
     return {
       current_session: { auth_method: "", provider: "" },
       sessions: [],
+      page: 1,
+      page_size: pageSize,
+      total: 0,
+      total_pages: 1,
+      has_more: false,
+      other_active_count: 0,
     };
   }
   return res.json();
@@ -915,18 +960,21 @@ export interface NotificationCenterResponse {
   unread_count: number;
   account_recommendations_count: number;
   dismissed_count: number;
+  has_more?: boolean;
 }
 
-export async function fetchNotificationCenter(includeDismissed = false): Promise<NotificationCenterResponse> {
-  const res = await apiFetch(
-    `/api/users/me/notifications/center${includeDismissed ? "?include_dismissed=true" : ""}`,
-  );
+export async function fetchNotificationCenter(includeDismissed = false, limit = 20): Promise<NotificationCenterResponse> {
+  const params = new URLSearchParams();
+  if (includeDismissed) params.set("include_dismissed", "true");
+  params.set("limit", String(limit));
+  const res = await apiFetch(`/api/users/me/notifications/center?${params.toString()}`);
   if (!res.ok) {
     return {
       items: [],
       unread_count: 0,
       account_recommendations_count: 0,
       dismissed_count: 0,
+      has_more: false,
     };
   }
   return res.json();
