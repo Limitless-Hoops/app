@@ -24,6 +24,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   apiFetch,
   dismissOAuthLinkResult,
+  exportMyDataPDF,
   fetchAuthConfig,
   fetchMyConnections,
   fetchMySessions,
@@ -1573,6 +1574,9 @@ function ActivityTab() {
   const [eventsTotalPages, setEventsTotalPages] = useState(1);
   const [eventsLoading, setEventsLoading] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<"all" | NotificationEventRecord["category"]>("all");
+  const [exportingPDF, setExportingPDF] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const [exportBlobURL, setExportBlobURL] = useState<string | null>(null);
 
   const reloadSessions = useCallback(async (page = sessionsPage) => {
     if (!session?.access_token) return;
@@ -1870,6 +1874,74 @@ function ActivityTab() {
                 className="pt-2"
               />
             </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Section 3 — Export Your Data */}
+      <Card data-setting-id="export-data" variant="glass">
+        <CardContent className="p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base sm:text-lg font-semibold text-white mb-0.5">Export Your Data</h2>
+              <p className="text-xs sm:text-sm text-zinc-400">
+                Generate a PDF copy of your profile, household contacts, dependents, memberships, active sessions, and full activity log. Opens in a new tab ready to view or download.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {exportBlobURL && (
+                <a
+                  href={exportBlobURL}
+                  download="limitless-hoops-account-data.pdf"
+                  className="text-xs font-medium text-zinc-300 hover:text-white underline px-2 py-1"
+                >
+                  Download PDF
+                </a>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                loading={exportingPDF}
+                disabled={exportingPDF}
+                onClick={async () => {
+                  setExportError("");
+                  // Open tab synchronously on user click so browsers never block the popup.
+                  const previewTab = window.open("", "_blank");
+                  setExportingPDF(true);
+                  const res = await exportMyDataPDF();
+                  setExportingPDF(false);
+                  if (!res.ok) {
+                    previewTab?.close();
+                    setExportError(res.error);
+                    return;
+                  }
+                  if (exportBlobURL) {
+                    URL.revokeObjectURL(exportBlobURL);
+                  }
+                  const blobURL = URL.createObjectURL(res.blob);
+                  setExportBlobURL(blobURL);
+                  if (previewTab && !previewTab.closed) {
+                    previewTab.location.href = blobURL;
+                  } else {
+                    const link = document.createElement("a");
+                    link.href = blobURL;
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                    link.download = "limitless-hoops-account-data.pdf";
+                    link.click();
+                  }
+                  setEventsPage(1);
+                  await reloadEvents(1, categoryFilter);
+                }}
+              >
+                Export Your Data
+              </Button>
+            </div>
+          </div>
+          {exportError && (
+            <Alert variant="destructive" onDismiss={() => setExportError("")}>
+              {exportError}
+            </Alert>
           )}
         </CardContent>
       </Card>

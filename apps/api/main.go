@@ -108,6 +108,7 @@ func main() {
 	api.Get("/users/me/sessions", handlers.GetMySessions)
 	api.Post("/users/me/sessions/revoke-others", handlers.RevokeOtherSessions)
 	api.Delete("/users/me/sessions/:id", handlers.RevokeSession)
+	api.Get("/users/me/export/pdf", handlers.ExportMyDataPDF)
 	api.Get("/users/me/emails", handlers.GetMyEmails)
 	api.Post("/users/me/emails", handlers.AddEmail)
 	api.Delete("/users/me/emails/:id", handlers.DeleteEmail)

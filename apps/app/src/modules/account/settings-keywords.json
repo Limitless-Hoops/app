@@ -21,6 +21,7 @@
   "Dependents": ["kids", "children", "players", "athletes", "youth", "graduation year", "emergency contact"],
   "My Notification Preferences": ["alerts", "email preferences", "sms preferences", "billing alerts", "event alerts", "announcements", "security alerts"],
   "Account Activity Log": ["activity log", "your activity", "audit trail", "sign ins", "sign outs", "security log", "billing alerts"],
+  "Export Your Data": ["download data", "pdf export", "export pdf", "backup", "download sessions", "download activity"],
   "Notification Contacts": ["household alerts", "guardian notifications"],
   "Subscription & Billing": ["plan", "membership", "stripe", "credit card", "payment method", "invoices", "receipts", "cancel subscription", "upgrade"],
   "Current Plan": ["subscription", "tier", "pricing", "status"],
