@@ -6,8 +6,11 @@ export interface NotificationCenterContextValue {
   unreadCount: number;
   accountRecommendationsCount: number;
   dismissedCount: number;
+  hasMore: boolean;
   loading: boolean;
+  loadingMore: boolean;
   refreshNotifications: () => Promise<void>;
+  loadMoreNotifications: () => Promise<void>;
   markRead: (id: string) => Promise<void>;
   markAllRead: () => Promise<void>;
   dismissItem: (id: string) => Promise<void>;
@@ -19,8 +22,11 @@ export const NotificationCenterContext = createContext<NotificationCenterContext
   unreadCount: 0,
   accountRecommendationsCount: 0,
   dismissedCount: 0,
+  hasMore: false,
   loading: false,
+  loadingMore: false,
   refreshNotifications: async () => {},
+  loadMoreNotifications: async () => {},
   markRead: async () => {},
   markAllRead: async () => {},
   dismissItem: async () => {},

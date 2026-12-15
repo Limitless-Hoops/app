@@ -17,7 +17,10 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
   const [unreadCount, setUnreadCount] = useState(0);
   const [accountRecommendationsCount, setAccountRecommendationsCount] = useState(0);
   const [dismissedCount, setDismissedCount] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [limit, setLimit] = useState(20);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const hasToken = Boolean(session?.access_token);
 
@@ -27,29 +30,49 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
       setUnreadCount(0);
       setAccountRecommendationsCount(0);
       setDismissedCount(0);
+      setHasMore(false);
       return;
     }
     setLoading(true);
     try {
-      const data = await fetchNotificationCenter();
+      const data = await fetchNotificationCenter(false, limit);
       setItems(data.items);
       setUnreadCount(data.unread_count);
       setAccountRecommendationsCount(data.account_recommendations_count);
       setDismissedCount(data.dismissed_count);
+      setHasMore(Boolean(data.has_more));
     } finally {
       setLoading(false);
     }
-  }, [hasToken]);
+  }, [hasToken, limit]);
+
+  const loadMoreNotifications = useCallback(async () => {
+    if (!hasToken || !hasMore || loadingMore) return;
+    const nextLimit = limit + 20;
+    setLoadingMore(true);
+    try {
+      const data = await fetchNotificationCenter(false, nextLimit);
+      setLimit(nextLimit);
+      setItems(data.items);
+      setUnreadCount(data.unread_count);
+      setAccountRecommendationsCount(data.account_recommendations_count);
+      setDismissedCount(data.dismissed_count);
+      setHasMore(Boolean(data.has_more));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [hasMore, hasToken, limit, loadingMore]);
 
   useEffect(() => {
     if (!hasToken) return;
     let active = true;
-    fetchNotificationCenter().then((data) => {
+    fetchNotificationCenter(false, 20).then((data) => {
       if (!active) return;
       setItems(data.items);
       setUnreadCount(data.unread_count);
       setAccountRecommendationsCount(data.account_recommendations_count);
       setDismissedCount(data.dismissed_count);
+      setHasMore(Boolean(data.has_more));
     });
     return () => {
       active = false;
@@ -91,8 +114,11 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
         unreadCount: hasToken ? unreadCount : 0,
         accountRecommendationsCount: hasToken ? accountRecommendationsCount : 0,
         dismissedCount: hasToken ? dismissedCount : 0,
+        hasMore: hasToken ? hasMore : false,
         loading,
+        loadingMore,
         refreshNotifications,
+        loadMoreNotifications,
         markRead,
         markAllRead,
         dismissItem,

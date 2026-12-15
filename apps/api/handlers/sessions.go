@@ -61,26 +61,48 @@ func findCurrentSessionID(rows []models.RefreshToken, sessionID, authMethod, pro
 	return ""
 }
 
-// GetMySessions handles GET /api/users/me/sessions (protected), returning active
-// sessions and recent sign-in activity for Your Activity.
+// GetMySessions handles GET /api/users/me/sessions (protected), returning paginated
+// active sessions and recent sign-in history for Your Activity.
 func GetMySessions(c *fiber.Ctx) error {
 	userID, err := resolveUserID(c)
 	if err != nil {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
 	}
 
-	var rows []models.RefreshToken
-	if err := database.DB.
-		Where("user_id = ?", userID).
-		Order("created_at DESC").
-		Limit(25).
-		Find(&rows).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to load sessions"})
+	page, pageSize, offset, _ := parsePaginationParams(c, 5, 50)
+
+	var total int64
+	if err := database.DB.Model(&models.RefreshToken{}).Where("user_id = ?", userID).Count(&total).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to count sessions"})
 	}
 
 	now := time.Now().UTC()
 	sessionID, authMethod, provider, email, phone := currentSessionLocals(c)
-	currentID := findCurrentSessionID(rows, sessionID, authMethod, provider, email, phone, now)
+
+	// Load active rows separately so current session detection stays accurate regardless of page.
+	var activeRows []models.RefreshToken
+	database.DB.
+		Where("user_id = ? AND revoked = ? AND expires_at > ?", userID, false, now).
+		Order("created_at DESC").
+		Find(&activeRows)
+	currentID := findCurrentSessionID(activeRows, sessionID, authMethod, provider, email, phone, now)
+
+	otherActiveCount := 0
+	for _, r := range activeRows {
+		if r.ID != currentID {
+			otherActiveCount++
+		}
+	}
+
+	var rows []models.RefreshToken
+	if err := database.DB.
+		Where("user_id = ?", userID).
+		Order("created_at DESC").
+		Limit(pageSize).
+		Offset(offset).
+		Find(&rows).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to load sessions"})
+	}
 
 	items := make([]SessionActivityItem, 0, len(rows))
 	for _, r := range rows {
@@ -115,6 +137,7 @@ func GetMySessions(c *fiber.Ctx) error {
 		})
 	}
 
+	totalPages := totalPagesForCount(total, pageSize)
 	return c.JSON(fiber.Map{
 		"current_session": fiber.Map{
 			"session_id":    currentID,
@@ -123,7 +146,13 @@ func GetMySessions(c *fiber.Ctx) error {
 			"session_email": email,
 			"session_phone": phone,
 		},
-		"sessions": items,
+		"sessions":           items,
+		"page":               page,
+		"page_size":          pageSize,
+		"total":              total,
+		"total_pages":        totalPages,
+		"has_more":           page < totalPages,
+		"other_active_count": otherActiveCount,
 	})
 }
 

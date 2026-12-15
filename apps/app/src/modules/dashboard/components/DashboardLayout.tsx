@@ -14,7 +14,7 @@ const renderRouterLink = ({ href, children, ...props }: LinkRendererProps) => (
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const { household, signOut } = useAuth();
-  const { items, unreadCount, markRead, markAllRead, dismissItem } = useNotificationCenter();
+  const { items, unreadCount, hasMore, loadingMore, loadMoreNotifications, markRead, markAllRead, dismissItem } = useNotificationCenter();
   const urgentUnreadCount = items.filter((item) => item.priority === "high" && !item.read).length;
   // The household owner is the signed-in user; there is no `users` array on
   // a household (the old code silently fell back to "U" forever).
@@ -37,6 +37,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               size="default"
               badgeMode={urgentUnreadCount > 0 ? "count" : "dot"}
               unreadCount={unreadCount}
+              pageSize={6}
+              hasMore={hasMore}
+              loadingMore={loadingMore}
+              onLoadMore={() => void loadMoreNotifications()}
               classNames={
                 urgentUnreadCount === 0
                   ? { badge: "bg-zinc-400 ring-zinc-950" }
