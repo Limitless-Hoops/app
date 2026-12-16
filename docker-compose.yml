@@ -50,6 +50,7 @@ services:
   api:
     build:
       context: ./apps/api
+    command: go run main.go
     ports:
       - "3000:3000"
     env_file:
