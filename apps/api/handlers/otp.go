@@ -90,6 +90,9 @@ func isSMSConfigured() bool {
 }
 
 func isMockSMSPreviewEnabled() bool {
+	// TODO: Remove this temporary staging override before production launch so
+	// phone OTP codes are never exposed in API responses when SMS is live.
+	return true
 	if sms.IsConfigured() {
 		return false
 	}
