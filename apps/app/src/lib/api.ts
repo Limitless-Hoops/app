@@ -248,7 +248,12 @@ export async function requestOtp(
     return {
       ok: true,
       channel: data.channel === "sms" ? "sms" : "email",
-      dev_sms_code: typeof data.dev_sms_code === "string" ? data.dev_sms_code : undefined,
+      dev_sms_code:
+        typeof data.dev_sms_code === "string"
+          ? data.dev_sms_code
+          : typeof data.dev_email_code === "string"
+            ? data.dev_email_code
+            : undefined,
     };
   } catch {
     return { ok: false, error: "Network error. Please check your connection." };
@@ -967,6 +972,29 @@ export async function exportMyDataPDF(): Promise<{ ok: true; blob: Blob } | { ok
   } catch {
     return { ok: false, error: "Network error while exporting your data." };
   }
+}
+
+// Opens a new tab synchronously on user interaction before fetching so browsers
+// never block it as a popup, then populates the tab with the PDF Blob URL.
+export async function openAccountDataPDF(): Promise<{ ok: true; blobUrl: string } | { ok: false; error: string }> {
+  const previewTab = window.open("", "_blank");
+  const res = await exportMyDataPDF();
+  if (!res.ok) {
+    previewTab?.close();
+    return res;
+  }
+  const blobUrl = URL.createObjectURL(res.blob);
+  if (previewTab && !previewTab.closed) {
+    previewTab.location.href = blobUrl;
+  } else {
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.download = "limitless-hoops-account-data.pdf";
+    link.click();
+  }
+  return { ok: true, blobUrl };
 }
 
 export interface NotificationCenterResponse {

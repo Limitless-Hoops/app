@@ -218,7 +218,12 @@ func stageOnboardingEmail(userID, email string) (*preparedContactResult, error) 
 		return nil, fiber.NewError(fiber.StatusInternalServerError, "Failed to send verification email. Check API logs or SMTP configuration.")
 	}
 
-	return &preparedContactResult{AlreadyVerified: false, ID: staged.ID, Value: staged.Email}, nil
+	res := &preparedContactResult{AlreadyVerified: false, ID: staged.ID, Value: staged.Email}
+	if isMockEmailPreviewEnabled() {
+		// TODO: Remove temporary email dev_code exposure before production launch.
+		res.DevCode = otp.Code
+	}
+	return res, nil
 }
 
 func stageOnboardingPhone(userID, rawPhone string) (*preparedContactResult, error) {

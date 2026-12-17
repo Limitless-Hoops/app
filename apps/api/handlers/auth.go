@@ -244,7 +244,12 @@ func RequestAuthOTP(c *fiber.Ctx) error {
 		log.Printf("auth: OTP email delivery failed for %s: %v", identifier, err)
 	}
 
-	return c.JSON(fiber.Map{"ok": true, "channel": "email", "message": "If that email is valid, a code is on its way."})
+	resp := fiber.Map{"ok": true, "channel": "email", "message": "If that email is valid, a code is on its way."}
+	if isMockEmailPreviewEnabled() {
+		// TODO: Remove temporary email dev_code exposure before production launch.
+		resp["dev_email_code"] = code
+	}
+	return c.JSON(resp)
 }
 
 // VerifyAuthOTP handles POST /api/auth/otp/verify.

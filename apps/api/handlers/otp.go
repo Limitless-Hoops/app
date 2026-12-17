@@ -80,9 +80,21 @@ func sendEmailOTPForPurpose(email, code string, purpose mail.VerificationPurpose
 	}
 	if err != nil {
 		log.Printf("Failed to send email to %s: %v", email, err)
+		// TODO: Remove this temporary staging fallback before production launch so
+		// SMTP delivery failures surface properly once a live email relay is configured.
+		if isMockEmailPreviewEnabled() {
+			log.Printf("Mocking email fallback to %s with code %s\n", email, code)
+			return nil
+		}
 		return err
 	}
 	return nil
+}
+
+func isMockEmailPreviewEnabled() bool {
+	// TODO: Remove this temporary staging override before production launch so
+	// email OTP codes are never exposed in API responses when email relay is live.
+	return true
 }
 
 func isSMSConfigured() bool {

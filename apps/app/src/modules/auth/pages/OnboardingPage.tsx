@@ -181,6 +181,7 @@ export default function OnboardingPage() {
             id: String(prepJson.verify_email.id),
             value: String(prepJson.verify_email.value),
             type: "emails",
+            devCode: prepJson.verify_email.dev_code ? String(prepJson.verify_email.dev_code) : undefined,
             helperText:
               totalSteps > 1
                 ? "Step 1 of 2: Verify your new primary email address before completing setup."
